@@ -1,4 +1,8 @@
+import os
 import pytest
+
+os.environ["ENV"] = "test"
+
 from fastapi.testclient import TestClient
 from agent.main import app
 

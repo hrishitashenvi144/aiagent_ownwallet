@@ -1,10 +1,15 @@
 """
 AuditAgent Payment Verifier Module
-Enforces x402 on-chain payment verification and defends against replay attacks.
+Enforces x402 on-chain payment verification and defends against replay attacks:
+- Persists claimed transaction hashes in SQLite with UNIQUE constraints so replay defense survives restarts.
+- Enforces fail-closed security: offline mock verification is strictly restricted to ENV=test.
 """
 
-from typing import Dict, Any, Optional, Set
+import os
+import sqlite3
+from typing import Dict, Any, Optional
 from agent.web3_client import Web3Client
+from agent.database import JobDatabase
 
 class PaymentVerificationError(Exception):
     """Base error for payment verification failures."""
@@ -24,25 +29,47 @@ class PaymentUnderpaidError(PaymentVerificationError):
 
 class PaymentVerifier:
     """
-    Validates on-chain transactions and guards against replay attacks.
+    Validates on-chain transactions and guards against replay attacks using persistent SQLite storage.
     """
 
-    def __init__(self, web3_client: Optional[Web3Client] = None):
+    def __init__(
+        self,
+        web3_client: Optional[Web3Client] = None,
+        db: Optional[JobDatabase] = None,
+        db_path: Optional[str] = None
+    ):
         self.web3_client = web3_client or Web3Client()
-        # In-memory registry for claimed transaction hashes (backed by SQLite in full DB)
-        self._processed_tx_hashes: Set[str] = set()
+        self.db = db or JobDatabase(db_path=db_path)
 
     def is_processed(self, tx_hash: str) -> bool:
-        """Check if a transaction hash has already been used."""
-        return tx_hash.lower() in self._processed_tx_hashes
+        """Check if a transaction hash has already been registered in the SQLite database."""
+        return self.db.is_tx_claimed(tx_hash)
 
-    def mark_processed(self, tx_hash: str) -> None:
-        """Register a transaction hash as used."""
-        self._processed_tx_hashes.add(tx_hash.lower())
+    def mark_processed(
+        self,
+        tx_hash: str,
+        job_id: Optional[str] = None,
+        amount_raw: Optional[int] = None
+    ) -> None:
+        """
+        Register a transaction hash as claimed in SQLite.
+        Guaranteed to raise ReplayAttackError if the hash already exists.
+        """
+        clean_hash = tx_hash.strip().lower()
+        try:
+            self.db.record_claimed_tx(
+                tx_hash=clean_hash,
+                job_id=job_id,
+                amount_raw=str(amount_raw) if amount_raw is not None else None
+            )
+        except sqlite3.IntegrityError as exc:
+            raise ReplayAttackError(
+                f"Replay attack detected: transaction {clean_hash} has already been claimed."
+            ) from exc
 
     def reset_processed(self) -> None:
-        """Clear processed hashes (for testing)."""
-        self._processed_tx_hashes.clear()
+        """Clear processed hashes (for test suite isolation)."""
+        self.db.clear_all()
 
     def verify(
         self,
@@ -54,10 +81,10 @@ class PaymentVerifier:
     ) -> Dict[str, Any]:
         """
         Verify payment proof:
-        1. Reject if tx_hash has already been claimed (Replay Defense).
+        1. Reject if tx_hash has already been claimed in SQLite (Replay Defense).
         2. Validate hex structure (0x + 64 hex characters).
         3. If Web3 RPC is online, verify on-chain receipt and transfer logs.
-        4. If Web3 RPC is offline, permit mock hash only if allow_mock=True.
+        4. If Web3 RPC is offline, permit mock hash ONLY when ENV=test (Fail-Closed Policy).
         """
         if not tx_hash:
             raise InvalidPaymentProofError("Payment proof is missing or empty.")
@@ -76,7 +103,7 @@ class PaymentVerifier:
         except ValueError:
             raise InvalidPaymentProofError("Transaction hash contains non-hexadecimal characters.")
 
-        # Replay Attack Protection: reject if already claimed
+        # Replay Attack Protection: check persistent SQLite database
         if self.is_processed(clean_hash):
             raise ReplayAttackError(
                 f"Replay attack detected: transaction {clean_hash} has already been claimed."
@@ -91,14 +118,26 @@ class PaymentVerifier:
                     expected_amount_raw=expected_amount_raw,
                     expected_job_id=expected_job_id
                 )
-                self.mark_processed(clean_hash)
+                self.mark_processed(
+                    clean_hash,
+                    job_id=expected_job_id,
+                    amount_raw=expected_amount_raw
+                )
                 return verification_result
             except Exception as exc:
+                if isinstance(exc, ReplayAttackError):
+                    raise
                 raise PaymentVerificationError(f"On-chain verification failed: {str(exc)}") from exc
 
-        # Fallback for offline mock testing
-        if allow_mock:
-            self.mark_processed(clean_hash)
+        # Fail-Closed Offline Security Policy:
+        # Offline format-validation fallback ONLY permitted when ENV=test
+        current_env = os.getenv("ENV", "production").lower()
+        if current_env == "test" and allow_mock:
+            self.mark_processed(
+                clean_hash,
+                job_id=expected_job_id,
+                amount_raw=expected_amount_raw
+            )
             return {
                 "verified": True,
                 "mock": True,
@@ -107,4 +146,7 @@ class PaymentVerifier:
                 "amount_raw": expected_amount_raw
             }
 
-        raise PaymentVerificationError("Web3 RPC endpoint unreachable and mock payments disabled.")
+        raise PaymentVerificationError(
+            f"Web3 RPC endpoint unreachable; payment verification failed closed (ENV={current_env}). "
+            "Offline mock verification is strictly restricted to ENV=test."
+        )

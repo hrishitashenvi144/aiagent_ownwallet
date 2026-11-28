@@ -223,14 +223,16 @@ def create_job(
         "error_message": None
     }
     JOBS_DB[job_id] = job_record
+    payment_verifier.db.save_job(job_record)
     TRACES_DB[job_id] = generate_default_traces(job_id)
     return job_record
 
 @app.get("/jobs/{job_id}", response_model=JobResponse)
 def get_job_status(job_id: str):
-    if job_id not in JOBS_DB:
+    job = payment_verifier.db.get_job(job_id) or JOBS_DB.get(job_id)
+    if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    return JOBS_DB[job_id]
+    return job
 
 @app.get("/jobs/{job_id}/report")
 def get_job_report(job_id: str):
