@@ -147,6 +147,29 @@ paths:
         '404':
           description: Job or report not found
 
+  /jobs/{job_id}/trace:
+    get:
+      summary: Retrieve persisted execution trace for a job
+      description: Returns ordered step-by-step execution trace (input, tool call, output, cost, latency, rationale).
+      operationId: getJobTrace
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Array of execution trace entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StepTrace'
+        '404':
+          description: Job not found
+
   /jobs/{job_id}/traces:
     get:
       summary: Retrieve execution traces for the job agent loop
@@ -195,6 +218,18 @@ paths:
                 $ref: '#/components/schemas/ActionApprovalResponse'
         '404':
           description: Job or pending action not found
+
+  /agent/pnl:
+    get:
+      summary: Get agent revenue, costs, and profit per job and in total
+      operationId: getAgentPnL
+      responses:
+        '200':
+          description: Profit and loss summary across all recorded jobs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentPnLResponse'
 
   /agent/status:
     get:
@@ -489,3 +524,43 @@ components:
         status:
           type: string
           enum: [approved, rejected, expired]
+
+    JobPnLItem:
+      type: object
+      required: [job_id, scan_depth, status, revenue_usdc, cost_usd, profit_usd, created_at]
+      properties:
+        job_id:
+          type: string
+        scan_depth:
+          type: string
+          enum: [quick, standard, deep]
+        status:
+          type: string
+        revenue_usdc:
+          type: number
+        cost_usd:
+          type: number
+        profit_usd:
+          type: number
+        created_at:
+          type: string
+          format: date-time
+
+    AgentPnLResponse:
+      type: object
+      required: [total_jobs, total_revenue_usdc, total_cost_usd, total_profit_usd, profit_margin_pct, jobs]
+      properties:
+        total_jobs:
+          type: integer
+        total_revenue_usdc:
+          type: number
+        total_cost_usd:
+          type: number
+        total_profit_usd:
+          type: number
+        profit_margin_pct:
+          type: number
+        jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/JobPnLItem'

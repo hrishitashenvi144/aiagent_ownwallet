@@ -1,4 +1,5 @@
 import os
+import json
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, List
@@ -10,7 +11,8 @@ from agent.models import (
     QuoteRequest, QuoteResponse,
     JobCreateRequest, JobResponse,
     AgentStatusResponse, PauseRequest,
-    StepTrace, ActionApprovalRequest, ActionApprovalResponse
+    StepTrace, ActionApprovalRequest, ActionApprovalResponse,
+    AgentPnLResponse
 )
 from agent.web3_client import Web3Client
 from agent.payment_verifier import (
@@ -21,6 +23,8 @@ from agent.payment_verifier import (
 )
 from agent.loop import AgentLoop, AgentLoopConfig
 from agent.tools import create_default_registry
+from agent.llm_client import FakeLLMClient, create_llm_client
+from agent.economics import DepthPlanner, PricingEngine
 
 app = FastAPI(
     title="AuditAgent Service API",
@@ -138,21 +142,62 @@ def generate_default_traces(job_id: str) -> List[dict]:
 
 @app.post("/quote", response_model=QuoteResponse)
 def get_quote(payload: QuoteRequest):
-    tier = PRICING_TABLE.get(payload.scan_depth, PRICING_TABLE["standard"])
+    pricing = PricingEngine(db=payment_verifier.db)
+    calc = pricing.calculate_quote(contract_source=payload.contract_source, scan_depth=payload.scan_depth)
     quote_id = f"quote-{uuid.uuid4().hex[:8]}"
     job_id = str(uuid.uuid4())
     expires = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
-    
+
     return QuoteResponse(
         quote_id=quote_id,
         job_id=job_id,
-        scan_depth=payload.scan_depth,
-        price_usdc=tier["usdc"],
-        price_raw=tier["raw"],
-        estimated_time_seconds=tier["time"],
+        scan_depth=calc.scan_depth,
+        price_usdc=calc.price_usdc,
+        price_raw=calc.price_raw,
+        estimated_time_seconds=calc.estimated_time_seconds,
         expires_at=expires,
         payment_recipient=AGENT_STATE["wallet_address"]
     )
+
+def _build_plan_driven_llm(job_id: str, contract_source: str, planned_tools: List[str]):
+    """Build a deterministic LLM client following DepthPlanner's selected tools when offline."""
+    llm = create_llm_client()
+    if not isinstance(llm, FakeLLMClient):
+        return llm
+
+    # Exclude exploit_poc_runner from PLAN calls because VERIFY invokes it automatically
+    step_tools = [t for t in planned_tools if t != "exploit_poc_runner"]
+    idx = [0]
+
+    def handler(prompt: str, system_prompt: Optional[str]) -> str:
+        if idx[0] < len(step_tools):
+            t_name = step_tools[idx[0]]
+            idx[0] += 1
+            if t_name == "stub_analysis":
+                t_input = {"contract_source": contract_source}
+            elif t_name == "price_oracle_lookup":
+                t_input = {"token": "USDC"}
+            elif t_name == "subagent_escrow_hire":
+                t_input = {
+                    "job_id": job_id,
+                    "reviewer_address": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+                    "bounty_usdc": 5.0,
+                    "deadline_seconds": 3600,
+                }
+            else:
+                t_input = {}
+            return json.dumps({
+                "action": "call_tool",
+                "tool_name": t_name,
+                "tool_input": t_input,
+                "rationale": f"DepthPlanner scheduled tool '{t_name}' within 70% budget cap.",
+            })
+        return json.dumps({
+            "action": "finish",
+            "rationale": "All planned tools executed within budget; finalizing audit.",
+        })
+
+    return FakeLLMClient(handler=handler)
 
 @app.post("/jobs", status_code=status.HTTP_201_CREATED)
 def create_job(
@@ -166,7 +211,8 @@ def create_job(
         )
 
     tx_hash = x_payment_proof or payload.payment_tx_hash
-    tier = PRICING_TABLE.get(payload.scan_depth, PRICING_TABLE["standard"])
+    pricing = PricingEngine(db=payment_verifier.db)
+    quote_calc = pricing.calculate_quote(contract_source=payload.contract_source, scan_depth=payload.scan_depth)
     now_iso = datetime.now(timezone.utc).isoformat()
     job_id = str(uuid.uuid4())
 
@@ -175,16 +221,16 @@ def create_job(
         headers = {
             "X-Accept-Token": AGENT_STATE["usdc_token"],
             "X-Payment-Address": AGENT_STATE["wallet_address"],
-            "X-Required-Amount": tier["raw"]
+            "X-Required-Amount": quote_calc.price_raw
         }
         content = {
             "error": "Payment Required",
             "job_id": job_id,
-            "required_amount_usdc": tier["usdc"],
-            "required_amount_raw": tier["raw"],
+            "required_amount_usdc": quote_calc.price_usdc,
+            "required_amount_raw": quote_calc.price_raw,
             "payment_address": AGENT_STATE["wallet_address"],
             "payment_token": AGENT_STATE["usdc_token"],
-            "instructions": f"Transfer {tier['usdc']} USDC to payment_address on Base Sepolia with job_id in calldata or include tx_hash in X-Payment-Proof header."
+            "instructions": f"Transfer {quote_calc.price_usdc} USDC to payment_address on Base Sepolia with job_id in calldata or include tx_hash in X-Payment-Proof header."
         }
         return JSONResponse(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
@@ -197,7 +243,7 @@ def create_job(
         payment_verifier.verify(
             tx_hash=tx_hash,
             expected_recipient=AGENT_STATE["wallet_address"],
-            expected_amount_raw=int(tier["raw"]),
+            expected_amount_raw=int(quote_calc.price_raw),
             expected_job_id=job_id,
             allow_mock=True
         )
@@ -212,13 +258,21 @@ def create_job(
             detail=f"Payment verification failed: {str(exc)}"
         )
 
+    registry = create_default_registry()
+    planner = DepthPlanner(db=payment_verifier.db, tool_registry=registry)
+    scan_plan = planner.plan(
+        contract_source=payload.contract_source,
+        customer_payment_usd=quote_calc.price_usdc,
+        requested_depth=payload.scan_depth,
+    )
+
     job_record = {
         "job_id": job_id,
         "status": "analyzing",
         "customer_address": payload.customer_address,
         "contract_source": payload.contract_source,
-        "scan_depth": payload.scan_depth,
-        "quote_amount": tier["raw"],
+        "scan_depth": scan_plan.chosen_tier,
+        "quote_amount": quote_calc.price_raw,
         "tx_hash": tx_hash,
         "created_at": now_iso,
         "updated_at": now_iso,
@@ -229,18 +283,20 @@ def create_job(
 
     # --- Run Agent Loop ---
     loop_config = AgentLoopConfig(
-        scan_depth=payload.scan_depth,
+        scan_depth=scan_plan.chosen_tier,
         max_steps=10,
         max_tokens=100000,
-        max_budget_usd=tier["usdc"] * 0.70
+        max_budget_usd=scan_plan.budget_cap_usd
     )
-    registry = create_default_registry()
+    llm_client = _build_plan_driven_llm(job_id, payload.contract_source, scan_plan.selected_tools)
     loop = AgentLoop(
         job_id=job_id,
         contract_source=payload.contract_source,
         tool_registry=registry,
+        llm_client=llm_client,
         config=loop_config,
-        customer_payment_usd=tier["usdc"]
+        customer_payment_usd=quote_calc.price_usdc,
+        planned_tools=scan_plan.selected_tools,
     )
     loop_result = loop.run()
 
@@ -251,6 +307,37 @@ def create_job(
     JOBS_DB[job_id] = job_record
     payment_verifier.db.save_job(job_record)
     TRACES_DB[job_id] = loop_result.traces
+    payment_verifier.db.save_traces(job_id, loop_result.traces)
+
+    # Persist tool results & job outcome memory
+    archetype = scan_plan.complexity.contract_archetype
+    for exec_item in loop_result.tool_executions:
+        payment_verifier.db.record_tool_result(
+            job_id=job_id,
+            tool_name=exec_item["tool_name"],
+            contract_archetype=archetype,
+            success=exec_item["success"],
+            findings_count=exec_item["findings_count"],
+            verified_count=exec_item["verified_count"],
+            cost_usd=exec_item["cost_usd"],
+            latency_ms=exec_item["latency_ms"],
+        )
+
+    verified_count = sum(1 for f in loop_result.findings if f.get("verified"))
+    payment_verifier.db.record_job_outcome(
+        job_id=job_id,
+        scan_depth=scan_plan.chosen_tier,
+        revenue_usdc=quote_calc.price_usdc,
+        estimated_cost_usd=quote_calc.estimated_cost_usd,
+        actual_cost_usd=loop_result.total_cost_usd,
+        status=job_record["status"],
+        contract_archetype=archetype,
+        lines_of_code=scan_plan.complexity.lines_of_code,
+        external_calls=scan_plan.complexity.external_calls,
+        has_proxy=scan_plan.complexity.has_proxy_pattern,
+        findings_count=len(loop_result.findings),
+        verified_count=verified_count,
+    )
 
     return job_record
 
@@ -267,14 +354,22 @@ def get_job_report(job_id: str):
     depth = JOBS_DB.get(job_id, {}).get("scan_depth", "standard")
     return get_mock_report(job_id=job_id, scan_depth=depth)
 
+@app.get("/jobs/{job_id}/trace", response_model=List[StepTrace])
 @app.get("/jobs/{job_id}/traces", response_model=List[StepTrace])
 def get_job_traces(job_id: str):
-    if job_id not in TRACES_DB:
-        if job_id in JOBS_DB:
-            TRACES_DB[job_id] = generate_default_traces(job_id)
-        else:
-            raise HTTPException(status_code=404, detail="Job traces not found")
-    return TRACES_DB[job_id]
+    db_traces = payment_verifier.db.get_traces(job_id)
+    if db_traces:
+        return db_traces
+    if job_id in TRACES_DB:
+        return TRACES_DB[job_id]
+    if job_id in JOBS_DB or payment_verifier.db.get_job(job_id):
+        TRACES_DB[job_id] = generate_default_traces(job_id)
+        return TRACES_DB[job_id]
+    raise HTTPException(status_code=404, detail="Job traces not found")
+
+@app.get("/agent/pnl", response_model=AgentPnLResponse)
+def get_agent_pnl():
+    return payment_verifier.db.get_pnl_summary()
 
 @app.post("/jobs/{job_id}/approve-action", response_model=ActionApprovalResponse)
 def approve_action(job_id: str, payload: ActionApprovalRequest):

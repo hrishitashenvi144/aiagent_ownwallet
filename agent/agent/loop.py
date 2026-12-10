@@ -59,6 +59,7 @@ class AgentLoopResult:
     final_state: str  # "COMPLETE" | "TERMINATE_LIMIT_EXCEEDED" | "FAILED"
     findings: List[Dict[str, Any]] = field(default_factory=list)
     traces: List[Dict[str, Any]] = field(default_factory=list)
+    tool_executions: List[Dict[str, Any]] = field(default_factory=list)
     total_steps: int = 0
     total_tokens: int = 0
     total_cost_usd: float = 0.0
@@ -77,13 +78,15 @@ class AgentLoop:
         tool_registry: Optional[ToolRegistry] = None,
         llm_client: Optional[BaseLLMClient] = None,
         config: Optional[AgentLoopConfig] = None,
-        customer_payment_usd: float = 15.0
+        customer_payment_usd: float = 15.0,
+        planned_tools: Optional[List[str]] = None,
     ):
         self.job_id = job_id
         self.contract_source = contract_source
         self.tool_registry = tool_registry or create_default_registry()
         self.llm_client = llm_client or FakeLLMClient()
         self.config = config or AgentLoopConfig()
+        self.planned_tools = planned_tools
 
         # Compute dynamic budget limit (70% of customer payment or explicit tighter cap)
         allowed_spend = customer_payment_usd * self.config.max_spend_ratio
@@ -100,6 +103,7 @@ class AgentLoop:
         self.findings: List[Dict[str, Any]] = []
         self.traces: List[Dict[str, Any]] = []
         self.tools_invoked: List[str] = []
+        self.tool_executions: List[Dict[str, Any]] = []
 
     def _record_trace(
         self,
@@ -141,6 +145,7 @@ class AgentLoop:
             final_state="TERMINATE_LIMIT_EXCEEDED",
             findings=self.findings,
             traces=self.traces,
+            tool_executions=self.tool_executions,
             total_steps=self.step_counter,
             total_tokens=self.total_tokens,
             total_cost_usd=self.total_cost_usd,
@@ -189,6 +194,7 @@ class AgentLoop:
             plan_prompt = (
                 f"Job ID: {self.job_id}\n"
                 f"Scan Depth Goal: {self.config.scan_depth}\n"
+                f"Planned Tools: {', '.join(self.planned_tools) if self.planned_tools else 'All authorized'}\n"
                 f"Step: {self.step_counter} of {self.config.max_steps}\n"
                 f"Incurred Cost: ${self.total_cost_usd:.4f} of ${self.budget_limit:.4f}\n"
                 f"Tools Previously Called: {', '.join(self.tools_invoked) if self.tools_invoked else 'None'}\n"
@@ -233,6 +239,13 @@ class AgentLoop:
 
             self._record_trace(
                 state="PLAN",
+                tool_input={
+                    "step": self.step_counter,
+                    "scan_depth": self.config.scan_depth,
+                    "remaining_budget_usd": round(max(0.0, self.budget_limit - self.total_cost_usd), 6),
+                    "planned_tools": self.planned_tools,
+                },
+                tool_output={"action": action, "selected_tool": tool_name},
                 rationale=rationale,
                 latency_ms=plan_latency,
                 cost_usd=cost,
@@ -251,6 +264,7 @@ class AgentLoop:
                 self.current_state = "COMPLETE"
                 self._record_trace(
                     state="COMPLETE",
+                    tool_input={"total_steps": self.step_counter, "total_cost_usd": round(self.total_cost_usd, 6)},
                     rationale=f"Audit triage complete. Finalized {len(self.findings)} findings.",
                     tool_output={"total_findings": len(self.findings)}
                 )
@@ -259,6 +273,7 @@ class AgentLoop:
                     final_state="COMPLETE",
                     findings=self.findings,
                     traces=self.traces,
+                    tool_executions=self.tool_executions,
                     total_steps=self.step_counter,
                     total_tokens=self.total_tokens,
                     total_cost_usd=self.total_cost_usd
@@ -308,17 +323,29 @@ class AgentLoop:
                 # -------------------------------------------------------------
                 self.current_state = "OBSERVE"
                 new_findings_count = 0
+                verified_in_step = 0
                 has_high_or_critical = False
                 if isinstance(tool_output, dict) and "findings" in tool_output:
                     new_findings = tool_output.get("findings", [])
                     self.findings.extend(new_findings)
                     new_findings_count = len(new_findings)
+                    verified_in_step = sum(1 for f in new_findings if f.get("verified"))
                     has_high_or_critical = any(
                         f.get("severity") in ("Critical", "High") for f in new_findings
                     )
 
+                self.tool_executions.append({
+                    "tool_name": tool_name,
+                    "success": True,
+                    "findings_count": new_findings_count,
+                    "verified_count": verified_in_step,
+                    "cost_usd": tool_cost,
+                    "latency_ms": tool_latency,
+                })
+
                 self._record_trace(
                     state="OBSERVE",
+                    tool_input={"tool_observed": tool_name, "findings_in_step": new_findings_count},
                     tool_output={"new_findings_observed": new_findings_count, "total_findings": len(self.findings)},
                     rationale=f"Observed {new_findings_count} candidate finding(s) from '{tool_name}'."
                 )
@@ -341,6 +368,14 @@ class AgentLoop:
                         )
                         verify_cost = verify_res["cost_usd"]
                         self.total_cost_usd += verify_cost
+                        self.tool_executions.append({
+                            "tool_name": "exploit_poc_runner",
+                            "success": True,
+                            "findings_count": 0,
+                            "verified_count": 1 if verify_res["data"].get("verified") else 0,
+                            "cost_usd": verify_cost,
+                            "latency_ms": verify_res["latency_ms"],
+                        })
                         self._record_trace(
                             state="VERIFY",
                             tool_call="exploit_poc_runner",
@@ -371,6 +406,12 @@ class AgentLoop:
                 self.current_state = "REPLAN"
                 self._record_trace(
                     state="REPLAN",
+                    tool_input={
+                        "step_completed": self.step_counter,
+                        "total_cost_usd": round(self.total_cost_usd, 6),
+                        "budget_limit_usd": round(self.budget_limit, 6),
+                    },
+                    tool_output={"tools_invoked": list(self.tools_invoked)},
                     rationale=f"Evaluated results from step {self.step_counter}. Checking remaining budget and objectives."
                 )
 
