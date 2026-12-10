@@ -19,6 +19,8 @@ from agent.payment_verifier import (
     ReplayAttackError,
     InvalidPaymentProofError
 )
+from agent.loop import AgentLoop, AgentLoopConfig
+from agent.tools import create_default_registry
 
 app = FastAPI(
     title="AuditAgent Service API",
@@ -212,7 +214,7 @@ def create_job(
 
     job_record = {
         "job_id": job_id,
-        "status": "delivered",
+        "status": "analyzing",
         "customer_address": payload.customer_address,
         "contract_source": payload.contract_source,
         "scan_depth": payload.scan_depth,
@@ -224,7 +226,32 @@ def create_job(
     }
     JOBS_DB[job_id] = job_record
     payment_verifier.db.save_job(job_record)
-    TRACES_DB[job_id] = generate_default_traces(job_id)
+
+    # --- Run Agent Loop ---
+    loop_config = AgentLoopConfig(
+        scan_depth=payload.scan_depth,
+        max_steps=10,
+        max_tokens=100000,
+        max_budget_usd=tier["usdc"] * 0.70
+    )
+    registry = create_default_registry()
+    loop = AgentLoop(
+        job_id=job_id,
+        contract_source=payload.contract_source,
+        tool_registry=registry,
+        config=loop_config,
+        customer_payment_usd=tier["usdc"]
+    )
+    loop_result = loop.run()
+
+    job_record["status"] = "delivered" if loop_result.status == "completed" else "failed"
+    job_record["updated_at"] = datetime.now(timezone.utc).isoformat()
+    if loop_result.error_message:
+        job_record["error_message"] = loop_result.error_message
+    JOBS_DB[job_id] = job_record
+    payment_verifier.db.save_job(job_record)
+    TRACES_DB[job_id] = loop_result.traces
+
     return job_record
 
 @app.get("/jobs/{job_id}", response_model=JobResponse)
