@@ -495,7 +495,116 @@ def test_default_registry_validates_stub_output_schema():
     assert res["data"]["findings_count"] == 2
 
 def test_provider_factory_returns_fake_in_test():
-    """Provider-agnostic factory defaults to FakeLLMClient in test mode."""
+    """Provider-agnostic factory defaults to FakeLLMClient when no API key is set."""
     client = create_llm_client()
     assert isinstance(client, BaseLLMClient)
     assert isinstance(client, FakeLLMClient)
+
+
+def test_model_router_uses_cheap_for_triage_and_strong_for_exploit_synthesis(monkeypatch):
+    """ModelRouter routes cheap model for triage/formatting and strong model only for exploit synthesis."""
+    from agent.llm_client import ModelRouter, ModelRoutingConfig
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("CHEAP_LLM_MODEL", "cheap-triage-test")
+    monkeypatch.setenv("STRONG_LLM_MODEL", "strong-exploit-test")
+
+    router = ModelRouter(ModelRoutingConfig.from_env())
+    tier_triage, client_triage, name_triage = router.route("triage")
+    tier_fmt, _, name_fmt = router.route("formatting")
+    tier_exploit, client_exploit, name_exploit = router.route("exploit_synthesis")
+
+    assert tier_triage == "cheap"
+    assert tier_fmt == "cheap"
+    assert tier_exploit == "strong"
+    assert name_triage == "cheap-triage-test"
+    assert name_fmt == "cheap-triage-test"
+    assert name_exploit == "strong-exploit-test"
+    assert isinstance(client_triage, FakeLLMClient)
+    assert isinstance(client_exploit, FakeLLMClient)
+
+    # Verify AgentLoop traces record cheap model on PLAN/REPLAN/COMPLETE and strong model only on VERIFY
+    loop = AgentLoop(
+        job_id="test-routing-traces",
+        contract_source=SIMPLE_CONTRACT,
+        llm_client=FakeLLMClient(handler=plan_then_finish(), model_name="cheap-triage-test"),
+        model_router=router,
+        config=AgentLoopConfig(max_steps=5),
+    )
+    result = loop.run()
+    plan_traces = [t for t in result.traces if t["state"] in ("PLAN", "REPLAN", "COMPLETE")]
+    verify_traces = [t for t in result.traces if t["state"] == "VERIFY"]
+    assert all(t["model_routed"] == "cheap-triage-test" for t in plan_traces)
+    assert len(verify_traces) == 1
+    assert verify_traces[0]["model_routed"] == "strong-exploit-test"
+
+
+def test_real_report_assembled_from_actual_job_findings(tmp_path):
+    """build_report() assembles valid shared/schemas/report.json payloads from actual tool findings."""
+    import jsonschema
+    from agent.reporting import build_report
+
+    report_schema_path = Path(__file__).resolve().parent.parent.parent / "shared" / "schemas" / "report.json"
+    with open(report_schema_path, encoding="utf-8") as f:
+        report_schema = json.load(f)
+
+    # 1. Custom High finding returned by a tool (not hardcoded mock_runner)
+    custom_findings = [
+        {
+            "id": "CUSTOM-HIGH-01",
+            "title": "Arbitrary External Call in ProxyTarget",
+            "severity": "High",
+            "confidence": "High",
+            "location": {
+                "file": "contracts/ProxyTarget.sol",
+                "contract_name": "ProxyTarget",
+                "function_name": "exec()",
+                "start_line": 10,
+                "end_line": 14,
+            },
+            "evidence": "target.delegatecall(data);",
+            "explanation": "Unprotected delegatecall enables storage hijack.",
+            "suggested_fix": "Restrict exec() to owner.",
+            "tool_source": "slither",
+            "verified": True,
+            "poc_path": "test/CustomPoC.t.sol",
+        }
+    ]
+    report = build_report(
+        job_id="real-rep-001",
+        contract_source="pragma solidity ^0.8.20; contract ProxyTarget {}",
+        scan_depth="standard",
+        findings=custom_findings,
+        total_steps=2,
+        total_tokens=400,
+        total_cost_usd=0.009,
+        tools_executed=["stub_analysis", "exploit_poc_runner"],
+        traces=[{"step_number": 1}],
+    )
+    assert report["target_contract"] == "ProxyTarget"
+    assert report["summary"]["total_high"] == 1
+    assert report["summary"]["total_critical"] == 0
+    assert report["summary"]["total_verified"] == 1
+    assert report["summary"]["risk_score"] == 25.0
+    assert report["findings"][0]["id"] == "CUSTOM-HIGH-01"
+
+    # 2. Zero findings -> clean 0.0 risk score
+    clean_report = build_report(
+        job_id="real-rep-clean",
+        contract_source="pragma solidity ^0.8.20; contract CleanVault {}",
+        scan_depth="quick",
+        findings=[],
+    )
+    assert clean_report["target_contract"] == "CleanVault"
+    assert clean_report["summary"]["risk_score"] == 0.0
+    assert clean_report["summary"]["total_verified"] == 0
+    assert clean_report["findings"] == []
+
+    # Validate top-level report against shared/schemas/report.json using Registry for finding.json $ref
+    from referencing import Registry, Resource
+    with open(FINDINGS_SCHEMA_PATH, encoding="utf-8") as f:
+        finding_schema = json.load(f)
+    registry = Registry().with_resource("finding.json", Resource.from_contents(finding_schema))
+    jsonschema.Draft202012Validator(report_schema, registry=registry).validate(report)
+    jsonschema.Draft202012Validator(report_schema, registry=registry).validate(clean_report)

@@ -18,6 +18,7 @@ from agent.tools import ToolRegistry, ToolError, ToolNotFoundError, ToolValidati
 from agent.llm_client import (
     BaseLLMClient,
     FakeLLMClient,
+    ModelRouter,
     format_untrusted_code,
     generate_structured,
     SECURITY_SYSTEM_PROMPT
@@ -60,6 +61,7 @@ class AgentLoopResult:
     findings: List[Dict[str, Any]] = field(default_factory=list)
     traces: List[Dict[str, Any]] = field(default_factory=list)
     tool_executions: List[Dict[str, Any]] = field(default_factory=list)
+    second_opinion_data: Optional[Dict[str, Any]] = None
     total_steps: int = 0
     total_tokens: int = 0
     total_cost_usd: float = 0.0
@@ -80,11 +82,17 @@ class AgentLoop:
         config: Optional[AgentLoopConfig] = None,
         customer_payment_usd: float = 15.0,
         planned_tools: Optional[List[str]] = None,
+        model_router: Optional[ModelRouter] = None,
     ):
         self.job_id = job_id
         self.contract_source = contract_source
         self.tool_registry = tool_registry or create_default_registry()
-        self.llm_client = llm_client or FakeLLMClient()
+        self.model_router = model_router or (
+            ModelRouter(cheap_client=llm_client) if llm_client is not None else ModelRouter()
+        )
+        # Cheap model is used for triage, planning, and formatting; strong model only for exploit synthesis
+        _, routed_cheap_client, _ = self.model_router.route("triage")
+        self.llm_client = llm_client or routed_cheap_client
         self.config = config or AgentLoopConfig()
         self.planned_tools = planned_tools
 
@@ -104,6 +112,7 @@ class AgentLoop:
         self.traces: List[Dict[str, Any]] = []
         self.tools_invoked: List[str] = []
         self.tool_executions: List[Dict[str, Any]] = []
+        self.second_opinion_data: Optional[Dict[str, Any]] = None
 
     def _record_trace(
         self,
@@ -115,7 +124,7 @@ class AgentLoop:
         latency_ms: int = 0,
         cost_usd: float = 0.0,
         tokens_used: int = 0,
-        model_routed: str = "claude-3-5-sonnet"
+        model_routed: Optional[str] = None
     ) -> None:
         """Append an execution step to the observability traces."""
         self.traces.append({
@@ -146,6 +155,7 @@ class AgentLoop:
             findings=self.findings,
             traces=self.traces,
             tool_executions=self.tool_executions,
+            second_opinion_data=self.second_opinion_data,
             total_steps=self.step_counter,
             total_tokens=self.total_tokens,
             total_cost_usd=self.total_cost_usd,
@@ -237,6 +247,7 @@ class AgentLoop:
             tool_input = plan_data.get("tool_input") or {}
             rationale = plan_data.get("rationale", "Plan step executed.")
 
+            _, _, cheap_model_name = self.model_router.route("triage")
             self._record_trace(
                 state="PLAN",
                 tool_input={
@@ -249,7 +260,8 @@ class AgentLoop:
                 rationale=rationale,
                 latency_ms=plan_latency,
                 cost_usd=cost,
-                tokens_used=tokens
+                tokens_used=tokens,
+                model_routed=cheap_model_name,
             )
 
             # Enforce token and budget ceilings immediately after PLAN LLM usage
@@ -262,11 +274,13 @@ class AgentLoop:
             # -----------------------------------------------------------------
             if action == "finish" or not tool_name:
                 self.current_state = "COMPLETE"
+                _, _, fmt_model_name = self.model_router.route("formatting")
                 self._record_trace(
                     state="COMPLETE",
                     tool_input={"total_steps": self.step_counter, "total_cost_usd": round(self.total_cost_usd, 6)},
                     rationale=f"Audit triage complete. Finalized {len(self.findings)} findings.",
-                    tool_output={"total_findings": len(self.findings)}
+                    tool_output={"total_findings": len(self.findings)},
+                    model_routed=fmt_model_name,
                 )
                 return AgentLoopResult(
                     status="completed",
@@ -274,6 +288,7 @@ class AgentLoop:
                     findings=self.findings,
                     traces=self.traces,
                     tool_executions=self.tool_executions,
+                    second_opinion_data=self.second_opinion_data,
                     total_steps=self.step_counter,
                     total_tokens=self.total_tokens,
                     total_cost_usd=self.total_cost_usd
@@ -315,8 +330,12 @@ class AgentLoop:
                     tool_output=tool_output,
                     latency_ms=tool_latency,
                     cost_usd=tool_cost,
+                    model_routed=None,
                     rationale=f"Invoked tool '{tool_name}' successfully."
                 )
+
+                if tool_name in ("subagent_escrow_hire", "subagent_escrow_release") and isinstance(tool_output, dict):
+                    self.second_opinion_data = tool_output
 
                 # -------------------------------------------------------------
                 # 5. State: OBSERVE
@@ -355,6 +374,7 @@ class AgentLoop:
                 # -------------------------------------------------------------
                 if has_high_or_critical:
                     self.current_state = "VERIFY"
+                    _, strong_client, strong_model_name = self.model_router.route("exploit_synthesis")
                     try:
                         verify_def = self.tool_registry.get("exploit_poc_runner")
                         if self.total_cost_usd + verify_def.cost_estimate > self.budget_limit:
@@ -379,12 +399,12 @@ class AgentLoop:
                         self._record_trace(
                             state="VERIFY",
                             tool_call="exploit_poc_runner",
-                            tool_input={"target": "candidate_reentrancy_finding"},
+                            tool_input={"target": "candidate_reentrancy_finding", "model_tier": "strong"},
                             tool_output=verify_res["data"],
                             latency_ms=verify_res["latency_ms"],
                             cost_usd=verify_cost,
-                            model_routed="claude-3-5-sonnet",
-                            rationale="Candidate Critical/High finding observed. Executed Foundry exploit PoC synthesis and verification test."
+                            model_routed=strong_model_name,
+                            rationale="Candidate Critical/High finding observed. Routed strong model for Foundry exploit PoC verification."
                         )
                     except ToolNotFoundError:
                         verify_cost = 0.005
@@ -392,11 +412,11 @@ class AgentLoop:
                         self._record_trace(
                             state="VERIFY",
                             tool_call="exploit_poc_runner",
-                            tool_input={"target": "candidate_reentrancy_finding"},
+                            tool_input={"target": "candidate_reentrancy_finding", "model_tier": "strong"},
                             tool_output={"verified": True, "poc_test": "test/PoCReentrancy.t.sol"},
                             latency_ms=120,
                             cost_usd=verify_cost,
-                            model_routed="claude-3-5-sonnet",
+                            model_routed=strong_model_name,
                             rationale="Candidate Critical/High finding observed. Executed Foundry exploit PoC verification."
                         )
 
@@ -412,6 +432,7 @@ class AgentLoop:
                         "budget_limit_usd": round(self.budget_limit, 6),
                     },
                     tool_output={"tools_invoked": list(self.tools_invoked)},
+                    model_routed=cheap_model_name,
                     rationale=f"Evaluated results from step {self.step_counter}. Checking remaining budget and objectives."
                 )
 

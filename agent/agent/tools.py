@@ -4,12 +4,15 @@ Enforces strict schema validation, cost estimation, timeouts, and permission bou
 for all tools callable by the autonomous agent core.
 """
 
+import os
 import time
 import json
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from pathlib import Path
 from typing import Dict, Any, Callable, Optional, List, Set
 import jsonschema
+
+from agent.web3_client import Web3Client
 
 VALID_PERMISSIONS = {"read_only", "stateful_onchain", "privileged"}
 
@@ -228,21 +231,235 @@ def exploit_poc_runner_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
         "logs": "Simulated forge test --match-test testExploit: PASS"
     }
 
-def subagent_escrow_hire_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
-    """Mock/stub handler for hiring peer reviewer via on-chain Escrow."""
+def _is_configured_address(addr: Optional[str]) -> bool:
+    return bool(addr) and addr != "0x0000000000000000000000000000000000000000"
+
+
+def _resolve_escrow_context(
+    arguments: Dict[str, Any],
+    web3_client: Optional[Web3Client] = None,
+    defaults: Optional[Dict[str, Optional[str]]] = None,
+) -> Dict[str, Any]:
+    defaults = defaults or {}
+    return {
+        "web3_client": web3_client or Web3Client(),
+        "wallet_address": arguments.get("wallet_address") or defaults.get("wallet_address") or os.getenv("AGENT_WALLET_ADDRESS", ""),
+        "escrow_address": arguments.get("escrow_address") or defaults.get("escrow_address") or os.getenv("ESCROW_CONTRACT_ADDRESS", ""),
+        "usdc_address": arguments.get("usdc_address") or defaults.get("usdc_address") or os.getenv("USDC_TOKEN_ADDRESS", ""),
+        "session_private_key": arguments.get("session_private_key") or defaults.get("session_private_key") or os.getenv("SESSION_PRIVATE_KEY", ""),
+    }
+
+
+def subagent_escrow_hire_handler(
+    arguments: Dict[str, Any],
+    web3_client: Optional[Web3Client] = None,
+    defaults: Optional[Dict[str, Optional[str]]] = None,
+) -> Dict[str, Any]:
+    """
+    Create (and optionally release or refund) a peer-reviewer Escrow on-chain
+    via AgentWallet session key using web3_client.create_reviewer_escrow().
+    Falls back to offline simulation only when ENV=test and RPC/contracts are offline.
+    """
     job_id = arguments["job_id"]
     reviewer_address = arguments["reviewer_address"]
-    bounty_usdc = arguments["bounty_usdc"]
-    deadline = arguments["deadline_seconds"]
+    bounty_usdc = float(arguments["bounty_usdc"])
+    deadline_seconds = int(arguments["deadline_seconds"])
+    action = arguments.get("action", "create")
+    auto_settle = arguments.get("auto_settle")
 
-    return {
-        "escrow_id": f"escrow-{job_id[:8]}",
-        "job_id": job_id,
-        "reviewer": reviewer_address,
-        "bounty_usdc": bounty_usdc,
-        "deadline_timestamp": deadline,
-        "status": "bounty_locked"
-    }
+    ctx = _resolve_escrow_context(arguments, web3_client=web3_client, defaults=defaults)
+    w3_client: Web3Client = ctx["web3_client"]
+    wallet_addr = ctx["wallet_address"]
+    escrow_addr = ctx["escrow_address"]
+    usdc_addr = ctx["usdc_address"]
+    session_key = ctx["session_private_key"]
+
+    deadline_ts = int(time.time()) + deadline_seconds
+    amount_raw = int(round(bounty_usdc * 1_000_000))
+
+    onchain_ready = (
+        w3_client.is_connected
+        and _is_configured_address(wallet_addr)
+        and _is_configured_address(escrow_addr)
+        and _is_configured_address(usdc_addr)
+        and bool(session_key)
+        and w3_client.has_contract_code(wallet_addr)
+        and w3_client.has_contract_code(escrow_addr)
+    )
+
+    if onchain_ready:
+        if action == "release":
+            rel = w3_client.release_reviewer_escrow(
+                wallet_address=wallet_addr,
+                escrow_address=escrow_addr,
+                session_private_key=session_key,
+                job_id=job_id,
+            )
+            return {
+                "escrow_id": rel["job_id_hex"],
+                "job_id": job_id,
+                "reviewer": reviewer_address,
+                "bounty_usdc": bounty_usdc,
+                "deadline_timestamp": deadline_ts,
+                "status": "released",
+                "onchain": True,
+                "release_tx": rel["release_tx"],
+            }
+
+        if action == "refund":
+            ref = w3_client.refund_reviewer_escrow(
+                wallet_address=wallet_addr,
+                escrow_address=escrow_addr,
+                session_private_key=session_key,
+                job_id=job_id,
+            )
+            return {
+                "escrow_id": ref["job_id_hex"],
+                "job_id": job_id,
+                "reviewer": reviewer_address,
+                "bounty_usdc": bounty_usdc,
+                "deadline_timestamp": deadline_ts,
+                "status": "refunded",
+                "onchain": True,
+                "refund_tx": ref["refund_tx"],
+            }
+
+        created = w3_client.create_reviewer_escrow(
+            wallet_address=wallet_addr,
+            escrow_address=escrow_addr,
+            usdc_address=usdc_addr,
+            session_private_key=session_key,
+            job_id=job_id,
+            reviewer_address=reviewer_address,
+            amount_raw=amount_raw,
+            deadline_timestamp=deadline_ts,
+        )
+        result: Dict[str, Any] = {
+            "escrow_id": created["job_id_hex"],
+            "job_id": job_id,
+            "reviewer": created["reviewer"],
+            "bounty_usdc": bounty_usdc,
+            "deadline_timestamp": deadline_ts,
+            "status": "bounty_locked",
+            "onchain": True,
+            "approve_tx": created["approve_tx"],
+            "create_escrow_tx": created["create_escrow_tx"],
+        }
+        if auto_settle == "release":
+            rel = w3_client.release_reviewer_escrow(
+                wallet_address=wallet_addr,
+                escrow_address=escrow_addr,
+                session_private_key=session_key,
+                job_id=job_id,
+            )
+            result["status"] = "released"
+            result["release_tx"] = rel["release_tx"]
+        elif auto_settle == "refund":
+            ref = w3_client.refund_reviewer_escrow(
+                wallet_address=wallet_addr,
+                escrow_address=escrow_addr,
+                session_private_key=session_key,
+                job_id=job_id,
+            )
+            result["status"] = "refunded"
+            result["refund_tx"] = ref["refund_tx"]
+        return result
+
+    if os.getenv("ENV", "production").lower() == "test":
+        status_val = "released" if auto_settle == "release" or action == "release" else (
+            "refunded" if auto_settle == "refund" or action == "refund" else "bounty_locked"
+        )
+        return {
+            "escrow_id": f"escrow-{job_id[:8]}",
+            "job_id": job_id,
+            "reviewer": reviewer_address,
+            "bounty_usdc": bounty_usdc,
+            "deadline_timestamp": deadline_ts,
+            "status": status_val,
+            "onchain": False,
+        }
+
+    raise ToolError("On-chain Escrow contract execution failed: Web3 RPC or Escrow deployment unavailable.")
+
+
+def subagent_escrow_release_handler(
+    arguments: Dict[str, Any],
+    web3_client: Optional[Web3Client] = None,
+    defaults: Optional[Dict[str, Optional[str]]] = None,
+) -> Dict[str, Any]:
+    """Release locked Escrow bounty to the reviewer upon consensus delivery."""
+    job_id = arguments["job_id"]
+    ctx = _resolve_escrow_context(arguments, web3_client=web3_client, defaults=defaults)
+    w3_client: Web3Client = ctx["web3_client"]
+    wallet_addr = ctx["wallet_address"]
+    escrow_addr = ctx["escrow_address"]
+    session_key = ctx["session_private_key"]
+
+    if (
+        w3_client.is_connected
+        and _is_configured_address(wallet_addr)
+        and _is_configured_address(escrow_addr)
+        and bool(session_key)
+        and w3_client.has_contract_code(escrow_addr)
+    ):
+        res = w3_client.release_reviewer_escrow(
+            wallet_address=wallet_addr,
+            escrow_address=escrow_addr,
+            session_private_key=session_key,
+            job_id=job_id,
+        )
+        return {
+            "escrow_id": res["job_id_hex"],
+            "job_id": job_id,
+            "status": "released",
+            "onchain": True,
+            "release_tx": res["release_tx"],
+        }
+
+    if os.getenv("ENV", "production").lower() == "test":
+        return {"escrow_id": f"escrow-{job_id[:8]}", "job_id": job_id, "status": "released", "onchain": False}
+
+    raise ToolError("On-chain Escrow release failed: Web3 RPC or Escrow deployment unavailable.")
+
+
+def subagent_escrow_refund_handler(
+    arguments: Dict[str, Any],
+    web3_client: Optional[Web3Client] = None,
+    defaults: Optional[Dict[str, Optional[str]]] = None,
+) -> Dict[str, Any]:
+    """Refund expired Escrow bounty back to AgentWallet after deadline passes."""
+    job_id = arguments["job_id"]
+    ctx = _resolve_escrow_context(arguments, web3_client=web3_client, defaults=defaults)
+    w3_client: Web3Client = ctx["web3_client"]
+    wallet_addr = ctx["wallet_address"]
+    escrow_addr = ctx["escrow_address"]
+    session_key = ctx["session_private_key"]
+
+    if (
+        w3_client.is_connected
+        and _is_configured_address(wallet_addr)
+        and _is_configured_address(escrow_addr)
+        and bool(session_key)
+        and w3_client.has_contract_code(escrow_addr)
+    ):
+        res = w3_client.refund_reviewer_escrow(
+            wallet_address=wallet_addr,
+            escrow_address=escrow_addr,
+            session_private_key=session_key,
+            job_id=job_id,
+        )
+        return {
+            "escrow_id": res["job_id_hex"],
+            "job_id": job_id,
+            "status": "refunded",
+            "onchain": True,
+            "refund_tx": res["refund_tx"],
+        }
+
+    if os.getenv("ENV", "production").lower() == "test":
+        return {"escrow_id": f"escrow-{job_id[:8]}", "job_id": job_id, "status": "refunded", "onchain": False}
+
+    raise ToolError("On-chain Escrow refund failed: Web3 RPC or Escrow deployment unavailable.")
 
 def price_oracle_lookup_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
     """Mock handler for looking up token and gas prices."""
@@ -260,10 +477,22 @@ def price_oracle_lookup_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
         "timestamp": int(time.time())
     }
 
-def create_default_registry() -> ToolRegistry:
+def create_default_registry(
+    web3_client: Optional[Web3Client] = None,
+    wallet_address: Optional[str] = None,
+    escrow_address: Optional[str] = None,
+    usdc_address: Optional[str] = None,
+    session_private_key: Optional[str] = None,
+) -> ToolRegistry:
     """Factory creating and populating the standard Tool Registry."""
     registry = ToolRegistry()
     finding_schema = load_finding_schema()
+    escrow_defaults = {
+        "wallet_address": wallet_address,
+        "escrow_address": escrow_address,
+        "usdc_address": usdc_address,
+        "session_private_key": session_private_key,
+    }
 
     # 1. Stub Analysis Tool (matches Person 2's future drop-in interface)
     registry.register(ToolDefinition(
@@ -295,7 +524,7 @@ def create_default_registry() -> ToolRegistry:
         sandbox_policy="docker_isolated_no_network"
     ))
 
-    # 2. Sub-agent Escrow Hire Tool
+    # 2. Sub-agent Escrow Hire Tool (real on-chain Escrow via session key)
     registry.register(ToolDefinition(
         name="subagent_escrow_hire",
         description="Locks USDC bounty in Escrow contract on Base Sepolia to hire a second-opinion reviewer agent.",
@@ -306,7 +535,13 @@ def create_default_registry() -> ToolRegistry:
                 "job_id": {"type": "string"},
                 "reviewer_address": {"type": "string", "pattern": "^0x[a-fA-F0-9]{40}$"},
                 "bounty_usdc": {"type": "number", "minimum": 1.0, "maximum": 10.0},
-                "deadline_seconds": {"type": "integer", "minimum": 60}
+                "deadline_seconds": {"type": "integer", "minimum": 60},
+                "action": {"type": "string", "enum": ["create", "release", "refund"]},
+                "auto_settle": {"type": "string", "enum": ["release", "refund"]},
+                "wallet_address": {"type": "string"},
+                "escrow_address": {"type": "string"},
+                "usdc_address": {"type": "string"},
+                "session_private_key": {"type": "string"}
             }
         },
         output_schema={
@@ -318,12 +553,80 @@ def create_default_registry() -> ToolRegistry:
                 "reviewer": {"type": "string"},
                 "bounty_usdc": {"type": "number"},
                 "deadline_timestamp": {"type": "integer"},
-                "status": {"type": "string"}
+                "status": {"type": "string"},
+                "onchain": {"type": "boolean"},
+                "approve_tx": {"type": "string"},
+                "create_escrow_tx": {"type": "string"},
+                "release_tx": {"type": "string"},
+                "refund_tx": {"type": "string"}
             }
         },
-        handler=subagent_escrow_hire_handler,
+        handler=lambda args: subagent_escrow_hire_handler(args, web3_client=web3_client, defaults=escrow_defaults),
         cost_estimate=0.005,
         timeout_seconds=300,
+        permission="stateful_onchain",
+        sandbox_policy="session_key_restricted"
+    ))
+
+    # 2b. Escrow Release & Refund Tools
+    registry.register(ToolDefinition(
+        name="subagent_escrow_release",
+        description="Releases locked USDC Escrow bounty to the peer reviewer after review delivery.",
+        input_schema={
+            "type": "object",
+            "required": ["job_id"],
+            "properties": {
+                "job_id": {"type": "string"},
+                "wallet_address": {"type": "string"},
+                "escrow_address": {"type": "string"},
+                "session_private_key": {"type": "string"}
+            }
+        },
+        output_schema={
+            "type": "object",
+            "required": ["escrow_id", "job_id", "status"],
+            "properties": {
+                "escrow_id": {"type": "string"},
+                "job_id": {"type": "string"},
+                "status": {"type": "string"},
+                "onchain": {"type": "boolean"},
+                "release_tx": {"type": "string"}
+            }
+        },
+        handler=lambda args: subagent_escrow_release_handler(args, web3_client=web3_client, defaults=escrow_defaults),
+        cost_estimate=0.002,
+        timeout_seconds=120,
+        permission="stateful_onchain",
+        sandbox_policy="session_key_restricted"
+    ))
+
+    registry.register(ToolDefinition(
+        name="subagent_escrow_refund",
+        description="Refunds locked USDC Escrow bounty back to AgentWallet after deadline expires.",
+        input_schema={
+            "type": "object",
+            "required": ["job_id"],
+            "properties": {
+                "job_id": {"type": "string"},
+                "wallet_address": {"type": "string"},
+                "escrow_address": {"type": "string"},
+                "session_private_key": {"type": "string"}
+            }
+        },
+        output_schema={
+            "type": "object",
+            "required": ["escrow_id", "job_id", "status"],
+            "properties": {
+                "escrow_id": {"type": "string"},
+                "job_id": {"type": "string"},
+                "status": {"type": "string"},
+                "onchain": {"type": "boolean"},
+                "refund_tx": {"type": "string"}
+            }
+        },
+        handler=lambda args: subagent_escrow_refund_handler(args, web3_client=web3_client, defaults=escrow_defaults),
+        cost_estimate=0.002,
+        timeout_seconds=120,
         permission="stateful_onchain",
         sandbox_policy="session_key_restricted"
     ))

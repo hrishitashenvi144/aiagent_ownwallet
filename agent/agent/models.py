@@ -45,8 +45,8 @@ class AgentStatusResponse(BaseModel):
     uptime_seconds: float
 
 class PauseRequest(BaseModel):
-    paused: bool
-    signature: str
+    paused: bool = True
+    signature: Optional[str] = None
 
 class StepTrace(BaseModel):
     step_number: int

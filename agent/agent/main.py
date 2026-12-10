@@ -23,8 +23,9 @@ from agent.payment_verifier import (
 )
 from agent.loop import AgentLoop, AgentLoopConfig
 from agent.tools import create_default_registry
-from agent.llm_client import FakeLLMClient, create_llm_client
+from agent.llm_client import FakeLLMClient, ModelRouter, ModelRoutingConfig
 from agent.economics import DepthPlanner, PricingEngine
+from agent.reporting import build_report
 
 app = FastAPI(
     title="AuditAgent Service API",
@@ -40,9 +41,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# In-memory store for jobs, quotes, and traces (backed by SQLite in full implementation)
+# In-memory cache backed by SQLite storage
 JOBS_DB: Dict[str, dict] = {}
 TRACES_DB: Dict[str, List[dict]] = {}
+REPORTS_DB: Dict[str, dict] = {}
 PENDING_APPROVALS: Dict[str, dict] = {}
 
 web3_client = Web3Client()
@@ -51,6 +53,8 @@ payment_verifier = PaymentVerifier(web3_client=web3_client)
 AGENT_STATE = {
     "wallet_address": os.getenv("AGENT_WALLET_ADDRESS", "0x1234567890123456789012345678901234567890"),
     "usdc_token": os.getenv("USDC_TOKEN_ADDRESS", "0x036CbD53842c5426634e7929541eC2318f3dCF7e"),
+    "escrow_address": os.getenv("ESCROW_CONTRACT_ADDRESS", "0x0000000000000000000000000000000000000000"),
+    "reputation_address": os.getenv("REPUTATION_REGISTRY_ADDRESS", "0x0000000000000000000000000000000000000000"),
     "usdc_balance": "150000000", # 150 USDC
     "daily_spent": "0",
     "daily_limit": "25000000",   # 25 USDC
@@ -58,10 +62,19 @@ AGENT_STATE = {
     "start_time": datetime.now(timezone.utc)
 }
 
-def set_agent_contracts(wallet_address: str, usdc_token: str):
+def set_agent_contracts(
+    wallet_address: str,
+    usdc_token: str,
+    escrow_address: Optional[str] = None,
+    reputation_address: Optional[str] = None,
+):
     """Update active contract addresses in agent state."""
     AGENT_STATE["wallet_address"] = wallet_address
     AGENT_STATE["usdc_token"] = usdc_token
+    if escrow_address is not None:
+        AGENT_STATE["escrow_address"] = escrow_address
+    if reputation_address is not None:
+        AGENT_STATE["reputation_address"] = reputation_address
 
 
 PRICING_TABLE = {
@@ -159,11 +172,33 @@ def get_quote(payload: QuoteRequest):
         payment_recipient=AGENT_STATE["wallet_address"]
     )
 
-def _build_plan_driven_llm(job_id: str, contract_source: str, planned_tools: List[str]):
-    """Build a deterministic LLM client following DepthPlanner's selected tools when offline."""
-    llm = create_llm_client()
-    if not isinstance(llm, FakeLLMClient):
-        return llm
+def _sync_onchain_wallet_state() -> None:
+    """Refresh AGENT_STATE from on-chain AgentWallet if RPC & contract are live."""
+    if web3_client.is_connected and web3_client.has_contract_code(AGENT_STATE["wallet_address"]):
+        try:
+            onchain = web3_client.get_wallet_status(
+                wallet_address=AGENT_STATE["wallet_address"],
+                usdc_address=AGENT_STATE["usdc_token"]
+            )
+            AGENT_STATE["usdc_balance"] = onchain["usdc_balance"]
+            AGENT_STATE["daily_spent"] = onchain["daily_spent"]
+            AGENT_STATE["daily_limit"] = onchain["daily_cap"]
+            AGENT_STATE["is_paused"] = onchain["is_paused"]
+        except Exception:
+            pass
+
+
+def _is_agent_paused() -> bool:
+    """Check whether agent is paused (syncing with on-chain AgentWallet when connected)."""
+    _sync_onchain_wallet_state()
+    return bool(AGENT_STATE["is_paused"])
+
+
+def _build_plan_driven_llm(job_id: str, contract_source: str, planned_tools: List[str], router: ModelRouter):
+    """Build a deterministic cheap LLM client following DepthPlanner's selected tools when offline."""
+    _, cheap_llm, cheap_model_name = router.route("triage")
+    if not isinstance(cheap_llm, FakeLLMClient):
+        return cheap_llm
 
     # Exclude exploit_poc_runner from PLAN calls because VERIFY invokes it automatically
     step_tools = [t for t in planned_tools if t != "exploit_poc_runner"]
@@ -181,8 +216,9 @@ def _build_plan_driven_llm(job_id: str, contract_source: str, planned_tools: Lis
                 t_input = {
                     "job_id": job_id,
                     "reviewer_address": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
-                    "bounty_usdc": 5.0,
+                    "bounty_usdc": 4.0,
                     "deadline_seconds": 3600,
+                    "auto_settle": "release",
                 }
             else:
                 t_input = {}
@@ -197,14 +233,14 @@ def _build_plan_driven_llm(job_id: str, contract_source: str, planned_tools: Lis
             "rationale": "All planned tools executed within budget; finalizing audit.",
         })
 
-    return FakeLLMClient(handler=handler)
+    return FakeLLMClient(handler=handler, model_name=cheap_model_name)
 
 @app.post("/jobs", status_code=status.HTTP_201_CREATED)
 def create_job(
     payload: JobCreateRequest,
     x_payment_proof: Optional[str] = Header(None, alias="X-Payment-Proof")
 ):
-    if AGENT_STATE["is_paused"]:
+    if _is_agent_paused():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Agent is currently paused by owner override."
@@ -258,7 +294,13 @@ def create_job(
             detail=f"Payment verification failed: {str(exc)}"
         )
 
-    registry = create_default_registry()
+    registry = create_default_registry(
+        web3_client=web3_client,
+        wallet_address=AGENT_STATE["wallet_address"],
+        escrow_address=AGENT_STATE["escrow_address"],
+        usdc_address=AGENT_STATE["usdc_token"],
+        session_private_key=os.getenv("SESSION_PRIVATE_KEY", ""),
+    )
     planner = DepthPlanner(db=payment_verifier.db, tool_registry=registry)
     scan_plan = planner.plan(
         contract_source=payload.contract_source,
@@ -282,13 +324,14 @@ def create_job(
     payment_verifier.db.save_job(job_record)
 
     # --- Run Agent Loop ---
+    router = ModelRouter(ModelRoutingConfig.from_env())
     loop_config = AgentLoopConfig(
         scan_depth=scan_plan.chosen_tier,
         max_steps=10,
         max_tokens=100000,
         max_budget_usd=scan_plan.budget_cap_usd
     )
-    llm_client = _build_plan_driven_llm(job_id, payload.contract_source, scan_plan.selected_tools)
+    llm_client = _build_plan_driven_llm(job_id, payload.contract_source, scan_plan.selected_tools, router)
     loop = AgentLoop(
         job_id=job_id,
         contract_source=payload.contract_source,
@@ -297,6 +340,7 @@ def create_job(
         config=loop_config,
         customer_payment_usd=quote_calc.price_usdc,
         planned_tools=scan_plan.selected_tools,
+        model_router=router,
     )
     loop_result = loop.run()
 
@@ -308,6 +352,23 @@ def create_job(
     payment_verifier.db.save_job(job_record)
     TRACES_DB[job_id] = loop_result.traces
     payment_verifier.db.save_traces(job_id, loop_result.traces)
+
+    # Assemble & persist real report from actual job findings
+    assembled_report = build_report(
+        job_id=job_id,
+        contract_source=payload.contract_source,
+        scan_depth=scan_plan.chosen_tier,
+        findings=loop_result.findings,
+        total_steps=loop_result.total_steps,
+        total_tokens=loop_result.total_tokens,
+        total_cost_usd=loop_result.total_cost_usd,
+        tools_executed=[e["tool_name"] for e in loop_result.tool_executions],
+        traces=loop_result.traces,
+        second_opinion_data=loop_result.second_opinion_data,
+        error_message=loop_result.error_message,
+    )
+    REPORTS_DB[job_id] = assembled_report
+    payment_verifier.db.save_report(job_id, assembled_report)
 
     # Persist tool results & job outcome memory
     archetype = scan_plan.complexity.contract_archetype
@@ -350,9 +411,24 @@ def get_job_status(job_id: str):
 
 @app.get("/jobs/{job_id}/report")
 def get_job_report(job_id: str):
-    from analysis.mock_runner import get_mock_report
-    depth = JOBS_DB.get(job_id, {}).get("scan_depth", "standard")
-    return get_mock_report(job_id=job_id, scan_depth=depth)
+    job = payment_verifier.db.get_job(job_id) or JOBS_DB.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job["status"] in ("analyzing", "paid", "created", "quoted"):
+        raise HTTPException(status_code=409, detail=f"Report not ready yet (status: {job['status']})")
+
+    report = payment_verifier.db.get_report(job_id) or REPORTS_DB.get(job_id)
+    if report:
+        return report
+
+    # Fallback: assemble report from empty findings if job existed prior to report persistence
+    return build_report(
+        job_id=job_id,
+        contract_source=job.get("contract_source", ""),
+        scan_depth=job.get("scan_depth", "standard"),
+        findings=[],
+        error_message=job.get("error_message"),
+    )
 
 @app.get("/jobs/{job_id}/trace", response_model=List[StepTrace])
 @app.get("/jobs/{job_id}/traces", response_model=List[StepTrace])
@@ -389,20 +465,7 @@ def approve_action(job_id: str, payload: ActionApprovalRequest):
 @app.get("/agent/status", response_model=AgentStatusResponse)
 def get_agent_status():
     uptime = (datetime.now(timezone.utc) - AGENT_STATE["start_time"]).total_seconds()
-
-    # Query live on-chain status if Web3 RPC is connected
-    if web3_client.is_connected:
-        try:
-            onchain = web3_client.get_wallet_status(
-                wallet_address=AGENT_STATE["wallet_address"],
-                usdc_address=AGENT_STATE["usdc_token"]
-            )
-            AGENT_STATE["usdc_balance"] = onchain["usdc_balance"]
-            AGENT_STATE["daily_spent"] = onchain["daily_spent"]
-            AGENT_STATE["daily_limit"] = onchain["daily_cap"]
-            AGENT_STATE["is_paused"] = onchain["is_paused"]
-        except Exception:
-            pass
+    _sync_onchain_wallet_state()
 
     return AgentStatusResponse(
         status="paused" if AGENT_STATE["is_paused"] else "idle",
@@ -415,12 +478,55 @@ def get_agent_status():
         uptime_seconds=uptime
     )
 
+def _execute_owner_pause(target_paused: bool, signature: Optional[str]) -> dict:
+    """Sign AgentWallet.pause()/unpause() with OWNER_PRIVATE_KEY when on-chain, else toggle local state in test."""
+    if web3_client.is_connected and web3_client.has_contract_code(AGENT_STATE["wallet_address"]):
+        owner_key = os.getenv("OWNER_PRIVATE_KEY", "").strip()
+        if not owner_key:
+            raise HTTPException(
+                status_code=403,
+                detail="OWNER_PRIVATE_KEY environment variable is required for on-chain pause/unpause."
+            )
+        _sync_onchain_wallet_state()
+        if bool(AGENT_STATE["is_paused"]) == target_paused:
+            return {
+                "status": "paused" if target_paused else "active",
+                "is_paused": target_paused,
+                "onchain": True,
+                "tx_hash": None,
+            }
+        try:
+            res = (
+                web3_client.pause_wallet(AGENT_STATE["wallet_address"], owner_key)
+                if target_paused
+                else web3_client.unpause_wallet(AGENT_STATE["wallet_address"], owner_key)
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=403, detail=f"On-chain pause toggle failed: {str(exc)}")
+
+        AGENT_STATE["is_paused"] = res["is_paused"]
+        return {
+            "status": "paused" if res["is_paused"] else "active",
+            "is_paused": res["is_paused"],
+            "tx_hash": res["tx_hash"],
+            "onchain": True,
+        }
+
+    if not signature and target_paused:
+        raise HTTPException(status_code=403, detail="Signature required")
+
+    AGENT_STATE["is_paused"] = target_paused
+    return {
+        "status": "paused" if target_paused else "active",
+        "is_paused": target_paused,
+        "onchain": False,
+    }
+
 @app.post("/owner/pause")
 def toggle_pause(payload: PauseRequest):
-    if not payload.signature:
-        raise HTTPException(status_code=403, detail="Signature required")
-    AGENT_STATE["is_paused"] = payload.paused
-    return {
-        "status": "paused" if payload.paused else "active",
-        "is_paused": payload.paused
-    }
+    return _execute_owner_pause(payload.paused, payload.signature)
+
+@app.post("/owner/unpause")
+def unpause_agent(payload: Optional[PauseRequest] = None):
+    sig = payload.signature if payload else "owner_unpause"
+    return _execute_owner_pause(False, sig)

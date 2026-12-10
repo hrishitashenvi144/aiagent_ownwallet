@@ -10,6 +10,7 @@ import os
 import json
 import re
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from typing import Dict, Any, Optional, List, Callable, Tuple
 import jsonschema
 
@@ -75,11 +76,14 @@ class FakeLLMClient(BaseLLMClient):
         self,
         responses: Optional[List[str]] = None,
         handler: Optional[Callable[[str, Optional[str]], str]] = None,
-        token_cost_usd: float = 0.001
+        token_cost_usd: float = 0.001,
+        model_name: str = "fake-llm-v1"
     ):
         self.responses = list(responses) if responses else []
         self.handler = handler
         self.token_cost_usd = token_cost_usd
+        self.model = model_name
+        self.model_name = model_name
         self.call_history: List[Dict[str, Any]] = []
 
     def add_response(self, content: str) -> None:
@@ -118,7 +122,7 @@ class FakeLLMClient(BaseLLMClient):
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             cost_usd=self.token_cost_usd,
-            model_name="fake-llm-v1"
+            model_name=self.model_name
         )
 
 class AnthropicLLMClient(BaseLLMClient):
@@ -240,16 +244,81 @@ class OpenAILLMClient(BaseLLMClient):
             model_name=self.model,
         )
 
-def create_llm_client(provider: Optional[str] = None) -> BaseLLMClient:
-    """Factory returning the configured LLM client (defaults to FakeLLMClient in test env)."""
+def _has_real_key(env_name: str) -> bool:
+    val = os.getenv(env_name, "").strip()
+    return bool(val) and not val.startswith("your_")
+
+
+def create_llm_client(
+    provider: Optional[str] = None,
+    model: Optional[str] = None,
+    fallback_model_name: str = "fake-llm-v1",
+) -> BaseLLMClient:
+    """Factory returning the configured LLM client (defaults to FakeLLMClient when no API key is set)."""
     selected = (provider or os.getenv("LLM_PROVIDER", "")).lower()
-    if os.getenv("ENV", "").lower() == "test" and selected not in ("anthropic", "openai"):
-        return FakeLLMClient()
-    if selected == "anthropic" and os.getenv("ANTHROPIC_API_KEY", "").startswith("sk-"):
-        return AnthropicLLMClient(model=os.getenv("LLM_MODEL", "claude-3-5-sonnet-20241022"))
-    if selected == "openai" and os.getenv("OPENAI_API_KEY", "").startswith("sk-"):
-        return OpenAILLMClient(model=os.getenv("LLM_MODEL", "gpt-4o-mini"))
-    return FakeLLMClient()
+    if selected == "anthropic" and _has_real_key("ANTHROPIC_API_KEY"):
+        return AnthropicLLMClient(model=model or os.getenv("LLM_MODEL", "claude-3-5-sonnet-20241022"))
+    if selected == "openai" and _has_real_key("OPENAI_API_KEY"):
+        return OpenAILLMClient(model=model or os.getenv("LLM_MODEL", "gpt-4o-mini"))
+    return FakeLLMClient(model_name=fallback_model_name)
+
+
+@dataclass
+class ModelRoutingConfig:
+    """Configuration mapping cheap triage/formatting vs strong exploit-synthesis models."""
+    provider: str = ""
+    cheap_model: str = ""
+    strong_model: str = ""
+
+    @classmethod
+    def from_env(cls) -> "ModelRoutingConfig":
+        provider = os.getenv("LLM_PROVIDER", "").lower()
+        default_cheap = "gpt-4o-mini" if provider == "openai" else "claude-3-5-haiku-20241022"
+        default_strong = "gpt-4o" if provider == "openai" else "claude-3-5-sonnet-20241022"
+        return cls(
+            provider=provider,
+            cheap_model=os.getenv("CHEAP_LLM_MODEL", default_cheap),
+            strong_model=os.getenv("STRONG_LLM_MODEL", default_strong),
+        )
+
+
+class ModelRouter:
+    """
+    Routes cheap/fast models for triage, planning, and report formatting,
+    and reserves the strong reasoning model exclusively for exploit PoC synthesis.
+    Defaults to FakeLLMClient when no valid API key is configured.
+    """
+
+    STRONG_TASKS = {"exploit_synthesis", "verify", "poc_synthesis"}
+
+    def __init__(
+        self,
+        config: Optional[ModelRoutingConfig] = None,
+        cheap_client: Optional[BaseLLMClient] = None,
+        strong_client: Optional[BaseLLMClient] = None,
+    ):
+        self.config = config or ModelRoutingConfig.from_env()
+        self.cheap_client = cheap_client or create_llm_client(
+            provider=self.config.provider,
+            model=self.config.cheap_model,
+            fallback_model_name=self.config.cheap_model or "fake-llm-cheap",
+        )
+        self.strong_client = strong_client or create_llm_client(
+            provider=self.config.provider,
+            model=self.config.strong_model,
+            fallback_model_name=self.config.strong_model or "fake-llm-strong",
+        )
+
+    def get_model_name(self, task_type: str) -> str:
+        if task_type in self.STRONG_TASKS:
+            return getattr(self.strong_client, "model", None) or getattr(self.strong_client, "model_name", None) or self.config.strong_model
+        return getattr(self.cheap_client, "model", None) or getattr(self.cheap_client, "model_name", None) or self.config.cheap_model
+
+    def route(self, task_type: str) -> Tuple[str, BaseLLMClient, str]:
+        """Return (tier, client, model_name) for the requested task type."""
+        if task_type in self.STRONG_TASKS:
+            return "strong", self.strong_client, self.get_model_name(task_type)
+        return "cheap", self.cheap_client, self.get_model_name(task_type)
 
 # -----------------------------------------------------------------------------
 # Structured Output Validator with Retry Loop

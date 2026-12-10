@@ -135,6 +135,15 @@ class JobDatabase:
                     created_at TEXT NOT NULL
                 );
             """)
+
+            # 7. Reports: assembled security reports persisted per job_id
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS reports (
+                    job_id TEXT PRIMARY KEY,
+                    report_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+            """)
             conn.commit()
 
     def is_tx_claimed(self, tx_hash: str) -> bool:
@@ -512,6 +521,31 @@ class JobDatabase:
                 "jobs": jobs,
             }
 
+    def save_report(self, job_id: str, report: Dict[str, Any]) -> None:
+        """Persist assembled report JSON for a job."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO reports (job_id, report_json, created_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(job_id) DO UPDATE SET
+                    report_json=excluded.report_json;
+                """,
+                (job_id, json.dumps(report), now_iso),
+            )
+            conn.commit()
+
+    def get_report(self, job_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve persisted report JSON by job_id."""
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                "SELECT report_json FROM reports WHERE job_id = ?;",
+                (job_id,),
+            )
+            row = cursor.fetchone()
+            return json.loads(row["report_json"]) if row is not None else None
+
     def clear_all(self) -> None:
         """Clear all tables (used for test setup/isolation)."""
         with self._get_connection() as conn:
@@ -521,4 +555,5 @@ class JobDatabase:
             conn.execute("DELETE FROM job_outcomes;")
             conn.execute("DELETE FROM tier_cost_history;")
             conn.execute("DELETE FROM tool_results;")
+            conn.execute("DELETE FROM reports;")
             conn.commit()

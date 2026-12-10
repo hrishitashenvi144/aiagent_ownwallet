@@ -402,3 +402,113 @@ def test_reputation_registry_workflow(web3_client, deployed_contracts):
     # Cumulative: 95 + 85 = 180 / 2 = 90
     assert rep2["average_score"] == 90
     assert rep2["total_reviews"] == 2
+
+
+def test_subagent_escrow_hire_tool_release_and_refund_onchain(anvil_rpc, web3_client, deployed_contracts):
+    """Verify tools.py subagent_escrow_hire executes real Escrow create, release, and deadline refund on Anvil."""
+    from agent.tools import create_default_registry
+
+    w3 = Web3(Web3.HTTPProvider(anvil_rpc))
+    registry = create_default_registry(
+        web3_client=web3_client,
+        wallet_address=deployed_contracts["wallet_address"],
+        escrow_address=deployed_contracts["escrow_address"],
+        usdc_address=deployed_contracts["usdc_address"],
+        session_private_key=ANVIL_ACCOUNTS["session_key"]["key"],
+    )
+    reviewer_addr = ANVIL_ACCOUNTS["reviewer"]["address"]
+    escrow_addr = deployed_contracts["escrow_address"]
+    wallet_addr = deployed_contracts["wallet_address"]
+    usdc = deployed_contracts["usdc"]
+
+    # 1. Hire & release upon delivery
+    reviewer_before = usdc.functions.balanceOf(reviewer_addr).call()
+    hire_res = registry.call("subagent_escrow_hire", {
+        "job_id": "tool-escrow-release-001",
+        "reviewer_address": reviewer_addr,
+        "bounty_usdc": 4.0,
+        "deadline_seconds": 3600,
+    })
+    assert hire_res["data"]["onchain"] is True
+    assert hire_res["data"]["status"] == "bounty_locked"
+    assert web3_client.get_escrow_status(escrow_addr, "tool-escrow-release-001")["status"] == "Active"
+
+    rel_res = registry.call("subagent_escrow_release", {"job_id": "tool-escrow-release-001"})
+    assert rel_res["data"]["onchain"] is True
+    assert rel_res["data"]["status"] == "released"
+    assert web3_client.get_escrow_status(escrow_addr, "tool-escrow-release-001")["status"] == "Released"
+    assert usdc.functions.balanceOf(reviewer_addr).call() == reviewer_before + 4 * 10**6
+
+    # 2. Hire & refund after deadline expiry
+    wallet_before_refund_flow = usdc.functions.balanceOf(wallet_addr).call()
+    hire_exp = registry.call("subagent_escrow_hire", {
+        "job_id": "tool-escrow-refund-002",
+        "reviewer_address": reviewer_addr,
+        "bounty_usdc": 4.0,
+        "deadline_seconds": 60,
+    })
+    assert hire_exp["data"]["onchain"] is True
+    assert usdc.functions.balanceOf(wallet_addr).call() == wallet_before_refund_flow - 4 * 10**6
+
+    # Fast-forward Anvil block timestamp past the 60s deadline
+    w3.provider.make_request("evm_increaseTime", [120])
+    w3.provider.make_request("evm_mine", [])
+
+    ref_res = registry.call("subagent_escrow_refund", {"job_id": "tool-escrow-refund-002"})
+    assert ref_res["data"]["onchain"] is True
+    assert ref_res["data"]["status"] == "refunded"
+    assert web3_client.get_escrow_status(escrow_addr, "tool-escrow-refund-002")["status"] == "Refunded"
+    assert usdc.functions.balanceOf(wallet_addr).call() == wallet_before_refund_flow
+
+
+def test_onchain_owner_pause_unpause_and_refuse_jobs(anvil_rpc, deployed_contracts, monkeypatch):
+    """POST /owner/pause & /owner/unpause sign real AgentWallet txs, sync /agent/status, and block /jobs."""
+    client = TestClient(app)
+    set_agent_contracts(
+        deployed_contracts["wallet_address"],
+        deployed_contracts["usdc_address"],
+        deployed_contracts["escrow_address"],
+        deployed_contracts["reputation_address"],
+    )
+    monkeypatch.setenv("OWNER_PRIVATE_KEY", ANVIL_ACCOUNTS["deployer"]["key"])
+
+    # 1. Owner pauses wallet on-chain
+    pause_res = client.post("/owner/pause", json={"paused": True, "signature": "0xowner"})
+    assert pause_res.status_code == 200
+    pause_data = pause_res.json()
+    assert pause_data["onchain"] is True
+    assert pause_data["is_paused"] is True
+    assert pause_data["tx_hash"].startswith("0x")
+
+    # 2. /agent/status reflects real on-chain pause
+    status_res = client.get("/agent/status")
+    assert status_res.status_code == 200
+    assert status_res.json()["is_paused"] is True
+    assert status_res.json()["status"] == "paused"
+
+    # 3. New job submission refused with HTTP 503 while paused
+    blocked_res = client.post("/jobs", json={
+        "customer_address": ANVIL_ACCOUNTS["customer"]["address"],
+        "contract_source": "pragma solidity ^0.8.20; contract Blocked {}",
+        "scan_depth": "quick",
+    })
+    assert blocked_res.status_code == 503
+
+    # 4. Owner unpauses wallet on-chain via /owner/unpause
+    unpause_res = client.post("/owner/unpause")
+    assert unpause_res.status_code == 200
+    unpause_data = unpause_res.json()
+    assert unpause_data["onchain"] is True
+    assert unpause_data["is_paused"] is False
+    assert unpause_data["tx_hash"].startswith("0x")
+
+    # 5. /agent/status reflects active again, and /jobs no longer returns 503
+    status_after = client.get("/agent/status")
+    assert status_after.json()["is_paused"] is False
+    assert status_after.json()["status"] == "idle"
+    resumed_res = client.post("/jobs", json={
+        "customer_address": ANVIL_ACCOUNTS["customer"]["address"],
+        "contract_source": "pragma solidity ^0.8.20; contract Resumed {}",
+        "scan_depth": "quick",
+    })
+    assert resumed_res.status_code == 402  # proceeds to x402 paywall instead of 503
