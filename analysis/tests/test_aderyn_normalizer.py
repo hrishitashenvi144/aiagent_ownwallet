@@ -1,4 +1,5 @@
 ﻿import pytest
+
 from analysis.aderyn_normalizer import AderynSarifNormalizer
 
 SAMPLE_SARIF = {

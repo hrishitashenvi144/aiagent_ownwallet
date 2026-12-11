@@ -1,11 +1,20 @@
 
 import pytest
 
-from analysis.analysis.report_generator import generate_report
-from analysis.analysis.schema_validator import (
-    validate_finding,
-    validate_report,
-)
+try:
+    from analysis.analysis.report_generator import generate_report
+    from analysis.analysis.schema_validator import (
+        validate_finding,
+        validate_report,
+    )
+except ModuleNotFoundError as exc:
+    if exc.name != "analysis.analysis":
+        raise
+    from analysis.report_generator import generate_report
+    from analysis.schema_validator import (
+        validate_finding,
+        validate_report,
+    )
 
 
 @pytest.fixture
