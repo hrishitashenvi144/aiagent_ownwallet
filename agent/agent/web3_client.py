@@ -14,6 +14,7 @@ from typing import Dict, Any, Optional, Tuple, Union
 from eth_account import Account
 from web3 import Web3
 from web3.contract import Contract
+from agent.config import DEFAULT_CHAIN_ID, DEFAULT_RPC_URL
 
 # Standard ERC-20 Transfer event signature: Transfer(address indexed from, address indexed to, uint256 value)
 ERC20_TRANSFER_EVENT_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
@@ -26,18 +27,20 @@ class Web3Client:
     def __init__(
         self,
         rpc_url: Optional[str] = None,
-        abi_dir: Optional[str] = None
+        abi_dir: Optional[str] = None,
+        chain_id: Optional[int] = None,
     ):
-        self.rpc_url = rpc_url or os.getenv("RPC_URL", "http://127.0.0.1:8545")
-        self.w3 = Web3(Web3.HTTPProvider(self.rpc_url))
+        self.rpc_url = (rpc_url or os.getenv("RPC_URL", DEFAULT_RPC_URL)).strip() or DEFAULT_RPC_URL
+        self.chain_id = chain_id if chain_id is not None else int(os.getenv("CHAIN_ID", str(DEFAULT_CHAIN_ID)))
+        self.w3 = Web3(Web3.HTTPProvider(self.rpc_url, request_kwargs={"timeout": 5}))
 
-        # Locate shared/abis directory
+        # Locate shared/abis directory first (monorepo), falling back to bundled agent/agent/abis
         if abi_dir:
             self.abi_dir = Path(abi_dir)
         else:
-            # Look relative to repository root
-            base_dir = Path(__file__).resolve().parent.parent.parent
-            self.abi_dir = base_dir / "shared" / "abis"
+            repo_abis = Path(__file__).resolve().parent.parent.parent / "shared" / "abis"
+            bundled_abis = Path(__file__).resolve().parent / "abis"
+            self.abi_dir = repo_abis if repo_abis.is_dir() else bundled_abis
 
         self._abi_cache: Dict[str, list] = {}
 

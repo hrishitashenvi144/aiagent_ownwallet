@@ -21,7 +21,11 @@ import {
   StepTrace
 } from "./types";
 
-const API_BASE = process.env.NEXT_PUBLIC_AGENT_API_URL || "http://localhost:8000";
+const RAW_API_BASE =
+  process.env.NEXT_PUBLIC_API_URL ||
+  process.env.NEXT_PUBLIC_AGENT_API_URL ||
+  "http://localhost:8000";
+export const API_BASE = RAW_API_BASE.replace(/\/+$/, "");
 const USE_MOCK_ONLY = process.env.NEXT_PUBLIC_USE_MOCK === "true";
 
 export interface ApiResult<T> {

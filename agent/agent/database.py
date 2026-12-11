@@ -10,6 +10,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Dict, Any, List
+from agent.config import get_db_path
 
 class JobDatabase:
     """
@@ -20,8 +21,7 @@ class JobDatabase:
 
     def __init__(self, db_path: Optional[str] = None):
         if db_path is None:
-            # Default to auditagent.db in the workspace or configured path
-            db_path = os.getenv("DATABASE_PATH", "auditagent.db")
+            db_path = get_db_path()
         self.db_path = str(db_path)
         self._init_db()
 

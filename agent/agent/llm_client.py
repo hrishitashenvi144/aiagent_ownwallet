@@ -246,7 +246,35 @@ class OpenAILLMClient(BaseLLMClient):
 
 def _has_real_key(env_name: str) -> bool:
     val = os.getenv(env_name, "").strip()
-    return bool(val) and not val.startswith("your_")
+    if not val:
+        return False
+    lowered = val.lower()
+    if lowered.startswith(("your_", "<", "replace", "changeme")) or "placeholder" in lowered:
+        return False
+    return True
+
+
+def has_live_llm_key() -> bool:
+    """Return True if a configured or auto-detected LLM API key is available."""
+    provider = os.getenv("LLM_PROVIDER", "").strip().lower()
+    if provider == "anthropic":
+        return _has_real_key("ANTHROPIC_API_KEY")
+    if provider == "openai":
+        return _has_real_key("OPENAI_API_KEY")
+    if provider in ("fake", "mock", "none"):
+        return False
+    return _has_real_key("ANTHROPIC_API_KEY") or _has_real_key("OPENAI_API_KEY")
+
+
+def _resolve_provider(provider: Optional[str] = None) -> str:
+    explicit = (provider or os.getenv("LLM_PROVIDER", "")).strip().lower()
+    if explicit:
+        return explicit
+    if _has_real_key("ANTHROPIC_API_KEY"):
+        return "anthropic"
+    if _has_real_key("OPENAI_API_KEY"):
+        return "openai"
+    return ""
 
 
 def create_llm_client(
@@ -255,7 +283,7 @@ def create_llm_client(
     fallback_model_name: str = "fake-llm-v1",
 ) -> BaseLLMClient:
     """Factory returning the configured LLM client (defaults to FakeLLMClient when no API key is set)."""
-    selected = (provider or os.getenv("LLM_PROVIDER", "")).lower()
+    selected = _resolve_provider(provider)
     if selected == "anthropic" and _has_real_key("ANTHROPIC_API_KEY"):
         return AnthropicLLMClient(model=model or os.getenv("LLM_MODEL", "claude-3-5-sonnet-20241022"))
     if selected == "openai" and _has_real_key("OPENAI_API_KEY"):
@@ -272,7 +300,7 @@ class ModelRoutingConfig:
 
     @classmethod
     def from_env(cls) -> "ModelRoutingConfig":
-        provider = os.getenv("LLM_PROVIDER", "").lower()
+        provider = _resolve_provider()
         default_cheap = "gpt-4o-mini" if provider == "openai" else "claude-3-5-haiku-20241022"
         default_strong = "gpt-4o" if provider == "openai" else "claude-3-5-sonnet-20241022"
         return cls(

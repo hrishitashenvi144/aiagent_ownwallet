@@ -14,6 +14,12 @@ from agent.models import (
     StepTrace, ActionApprovalRequest, ActionApprovalResponse,
     AgentPnLResponse
 )
+from agent.config import (
+    AgentSettings,
+    get_owner_key,
+    get_session_key,
+    load_settings,
+)
 from agent.web3_client import Web3Client
 from agent.payment_verifier import (
     PaymentVerifier,
@@ -23,9 +29,11 @@ from agent.payment_verifier import (
 )
 from agent.loop import AgentLoop, AgentLoopConfig
 from agent.tools import create_default_registry
-from agent.llm_client import FakeLLMClient, ModelRouter, ModelRoutingConfig
+from agent.llm_client import FakeLLMClient, ModelRouter, ModelRoutingConfig, has_live_llm_key
 from agent.economics import DepthPlanner, PricingEngine
 from agent.reporting import build_report
+
+settings: AgentSettings = load_settings()
 
 app = FastAPI(
     title="AuditAgent Service API",
@@ -33,10 +41,11 @@ app = FastAPI(
     version="0.2.0"
 )
 
+_allow_all_origins = settings.allowed_origins == ["*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=settings.allowed_origins,
+    allow_credentials=not _allow_all_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -47,14 +56,14 @@ TRACES_DB: Dict[str, List[dict]] = {}
 REPORTS_DB: Dict[str, dict] = {}
 PENDING_APPROVALS: Dict[str, dict] = {}
 
-web3_client = Web3Client()
-payment_verifier = PaymentVerifier(web3_client=web3_client)
+web3_client = Web3Client(rpc_url=settings.rpc_url, chain_id=settings.chain_id)
+payment_verifier = PaymentVerifier(web3_client=web3_client, db_path=settings.db_path)
 
 AGENT_STATE = {
-    "wallet_address": os.getenv("AGENT_WALLET_ADDRESS", "0x1234567890123456789012345678901234567890"),
-    "usdc_token": os.getenv("USDC_TOKEN_ADDRESS", "0x036CbD53842c5426634e7929541eC2318f3dCF7e"),
-    "escrow_address": os.getenv("ESCROW_CONTRACT_ADDRESS", "0x0000000000000000000000000000000000000000"),
-    "reputation_address": os.getenv("REPUTATION_REGISTRY_ADDRESS", "0x0000000000000000000000000000000000000000"),
+    "wallet_address": settings.wallet_address,
+    "usdc_token": settings.usdc_token,
+    "escrow_address": settings.escrow_address,
+    "reputation_address": settings.reputation_address,
     "usdc_balance": "150000000", # 150 USDC
     "daily_spent": "0",
     "daily_limit": "25000000",   # 25 USDC
@@ -152,6 +161,26 @@ def generate_default_traces(job_id: str) -> List[dict]:
             "timestamp": (now + timedelta(seconds=6)).isoformat()
         }
     ]
+
+@app.get("/health")
+def health_check():
+    """Health check endpoint reporting service status and RPC reachability without secrets."""
+    rpc_reachable = bool(web3_client.is_connected)
+    block_number = None
+    if rpc_reachable:
+        try:
+            block_number = web3_client.w3.eth.block_number
+        except Exception:
+            block_number = None
+
+    return {
+        "status": "ok",
+        "rpc_reachable": rpc_reachable,
+        "chain_id": getattr(web3_client, "chain_id", settings.chain_id),
+        "block_number": block_number,
+        "llm_mode": "live" if has_live_llm_key() else "fake",
+        "is_paused": bool(AGENT_STATE["is_paused"]),
+    }
 
 @app.post("/quote", response_model=QuoteResponse)
 def get_quote(payload: QuoteRequest):
@@ -299,7 +328,7 @@ def create_job(
         wallet_address=AGENT_STATE["wallet_address"],
         escrow_address=AGENT_STATE["escrow_address"],
         usdc_address=AGENT_STATE["usdc_token"],
-        session_private_key=os.getenv("SESSION_PRIVATE_KEY", ""),
+        session_private_key=get_session_key(),
     )
     planner = DepthPlanner(db=payment_verifier.db, tool_registry=registry)
     scan_plan = planner.plan(
@@ -481,7 +510,7 @@ def get_agent_status():
 def _execute_owner_pause(target_paused: bool, signature: Optional[str]) -> dict:
     """Sign AgentWallet.pause()/unpause() with OWNER_PRIVATE_KEY when on-chain, else toggle local state in test."""
     if web3_client.is_connected and web3_client.has_contract_code(AGENT_STATE["wallet_address"]):
-        owner_key = os.getenv("OWNER_PRIVATE_KEY", "").strip()
+        owner_key = get_owner_key()
         if not owner_key:
             raise HTTPException(
                 status_code=403,

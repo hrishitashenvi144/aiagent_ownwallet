@@ -147,6 +147,13 @@ async function runTests() {
   assert(launchCtxSrc.includes("router.prefetch"), "LaunchProvider must prefetch /scan and sidebar routes");
   assert(!launchCtxSrc.includes("localStorage"), "Onboarding dismissal must stay in session memory, not localStorage");
 
+  const apiSrc = fs.readFileSync(path.resolve(__dirname, "../lib/api.ts"), "utf8");
+  assert(apiSrc.includes("NEXT_PUBLIC_API_URL"), "lib/api.ts must read NEXT_PUBLIC_API_URL");
+  assert(
+    fs.existsSync(path.resolve(__dirname, "../.env.example")),
+    "Missing dashboard/.env.example"
+  );
+
   console.log("3. Testing formatting helpers & /report/sample...");
   const format = loadTsModule("lib/format.ts");
   assert.strictEqual(

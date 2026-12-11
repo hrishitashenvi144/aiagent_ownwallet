@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Dict, Any, Callable, Optional, List, Set
 import jsonschema
 
+from agent.config import get_session_key
 from agent.web3_client import Web3Client
 
 VALID_PERMISSIONS = {"read_only", "stateful_onchain", "privileged"}
@@ -246,7 +247,7 @@ def _resolve_escrow_context(
         "wallet_address": arguments.get("wallet_address") or defaults.get("wallet_address") or os.getenv("AGENT_WALLET_ADDRESS", ""),
         "escrow_address": arguments.get("escrow_address") or defaults.get("escrow_address") or os.getenv("ESCROW_CONTRACT_ADDRESS", ""),
         "usdc_address": arguments.get("usdc_address") or defaults.get("usdc_address") or os.getenv("USDC_TOKEN_ADDRESS", ""),
-        "session_private_key": arguments.get("session_private_key") or defaults.get("session_private_key") or os.getenv("SESSION_PRIVATE_KEY", ""),
+        "session_private_key": arguments.get("session_private_key") or defaults.get("session_private_key") or get_session_key(),
     }
 
 
