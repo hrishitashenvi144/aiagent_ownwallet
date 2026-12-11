@@ -14,6 +14,7 @@ from typing import Dict, Any, Optional, Tuple, Union
 from eth_account import Account
 from web3 import Web3
 from web3.contract import Contract
+from agent.config import DEFAULT_CHAIN_ID, DEFAULT_RPC_URL
 
 # Standard ERC-20 Transfer event signature: Transfer(address indexed from, address indexed to, uint256 value)
 ERC20_TRANSFER_EVENT_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
@@ -26,18 +27,20 @@ class Web3Client:
     def __init__(
         self,
         rpc_url: Optional[str] = None,
-        abi_dir: Optional[str] = None
+        abi_dir: Optional[str] = None,
+        chain_id: Optional[int] = None,
     ):
-        self.rpc_url = rpc_url or os.getenv("RPC_URL", "http://127.0.0.1:8545")
-        self.w3 = Web3(Web3.HTTPProvider(self.rpc_url))
+        self.rpc_url = (rpc_url or os.getenv("RPC_URL", DEFAULT_RPC_URL)).strip() or DEFAULT_RPC_URL
+        self.chain_id = chain_id if chain_id is not None else int(os.getenv("CHAIN_ID", str(DEFAULT_CHAIN_ID)))
+        self.w3 = Web3(Web3.HTTPProvider(self.rpc_url, request_kwargs={"timeout": 5}))
 
-        # Locate shared/abis directory
+        # Locate shared/abis directory first (monorepo), falling back to bundled agent/agent/abis
         if abi_dir:
             self.abi_dir = Path(abi_dir)
         else:
-            # Look relative to repository root
-            base_dir = Path(__file__).resolve().parent.parent.parent
-            self.abi_dir = base_dir / "shared" / "abis"
+            repo_abis = Path(__file__).resolve().parent.parent.parent / "shared" / "abis"
+            bundled_abis = Path(__file__).resolve().parent / "abis"
+            self.abi_dir = repo_abis if repo_abis.is_dir() else bundled_abis
 
         self._abi_cache: Dict[str, list] = {}
 
@@ -46,6 +49,15 @@ class Web3Client:
         """Check if RPC endpoint is responding."""
         try:
             return self.w3.is_connected()
+        except Exception:
+            return False
+
+    def has_contract_code(self, address: str) -> bool:
+        """Return True if a smart contract is actually deployed at `address`."""
+        try:
+            checksum_addr = Web3.to_checksum_address(address)
+            code = self.w3.eth.get_code(checksum_addr)
+            return len(code) > 0
         except Exception:
             return False
 
@@ -445,6 +457,54 @@ class Web3Client:
             "reviewer": checksum_rev,
             "score": score
         }
+
+    # -------------------------------------------------------------------------
+    # 4. Owner Emergency Pause / Unpause Controls
+    # -------------------------------------------------------------------------
+
+    def _toggle_wallet_pause(
+        self,
+        wallet_address: str,
+        owner_private_key: str,
+        pause: bool,
+        gas_limit: int = 150000
+    ) -> Dict[str, Any]:
+        """Sign and send AgentWallet.pause() or AgentWallet.unpause() as owner."""
+        checksum_wallet = Web3.to_checksum_address(wallet_address)
+        owner_account = Account.from_key(owner_private_key)
+        wallet = self.get_contract("AgentWallet", checksum_wallet)
+
+        fn = wallet.functions.pause() if pause else wallet.functions.unpause()
+        nonce = self.w3.eth.get_transaction_count(owner_account.address)
+        tx_data = fn.build_transaction({
+            "from": owner_account.address,
+            "nonce": nonce,
+            "gas": gas_limit,
+            "gasPrice": self.w3.eth.gas_price
+        })
+
+        signed_tx = self.w3.eth.account.sign_transaction(tx_data, private_key=owner_private_key)
+        tx_hash = self.w3.eth.send_raw_transaction(signed_tx.raw_transaction)
+        receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash)
+
+        if receipt.get("status") != 1:
+            action = "pause" if pause else "unpause"
+            raise RuntimeError(f"AgentWallet.{action}() reverted. Tx: 0x{tx_hash.hex()}")
+
+        return {
+            "tx_hash": "0x" + tx_hash.hex(),
+            "is_paused": bool(wallet.functions.paused().call()),
+            "block_number": receipt.get("blockNumber"),
+            "owner": owner_account.address
+        }
+
+    def pause_wallet(self, wallet_address: str, owner_private_key: str) -> Dict[str, Any]:
+        """Pause AgentWallet on-chain using the owner private key."""
+        return self._toggle_wallet_pause(wallet_address, owner_private_key, pause=True)
+
+    def unpause_wallet(self, wallet_address: str, owner_private_key: str) -> Dict[str, Any]:
+        """Unpause AgentWallet on-chain using the owner private key."""
+        return self._toggle_wallet_pause(wallet_address, owner_private_key, pause=False)
 
     @staticmethod
     def to_bytes32(val: Union[str, bytes]) -> bytes:

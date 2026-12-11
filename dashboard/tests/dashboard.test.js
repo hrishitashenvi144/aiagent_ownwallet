@@ -1,33 +1,221 @@
-const fs = require('fs');
-const path = require('path');
-const assert = require('assert');
+const fs = require("fs");
+const path = require("path");
+const assert = require("assert");
+const ts = require("typescript");
 
-function runTest() {
-  console.log('Running dashboard module structure and scaffold validation...');
+function loadTsModule(relPath, cache = {}) {
+  const fullPath = path.resolve(__dirname, "..", relPath);
+  if (cache[fullPath]) return cache[fullPath].exports;
 
+  const source = fs.readFileSync(fullPath, "utf8");
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      esModuleInterop: true
+    }
+  });
+
+  const mod = { exports: {} };
+  cache[fullPath] = mod;
+
+  const localRequire = (spec) => {
+    if (spec.startsWith("./") || spec.startsWith("../")) {
+      const target = path.resolve(path.dirname(fullPath), spec);
+      const tsFile = target.endsWith(".ts") ? target : `${target}.ts`;
+      if (fs.existsSync(tsFile)) {
+        return loadTsModule(path.relative(path.resolve(__dirname, ".."), tsFile), cache);
+      }
+    }
+    return require(spec);
+  };
+
+  const fn = new Function("exports", "require", "module", "__filename", "__dirname", transpiled.outputText);
+  fn(mod.exports, localRequire, mod, fullPath, path.dirname(fullPath));
+  return mod.exports;
+}
+
+function collectFiles(dir) {
+  let out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) out = out.concat(collectFiles(p));
+    else out.push(p);
+  }
+  return out;
+}
+
+async function runTests() {
+  console.log("1. Checking all App Router pages, sidebar routes, and components...");
   const requiredFiles = [
-    'package.json',
-    'tsconfig.json',
-    'tailwind.config.js',
-    'app/layout.tsx',
-    'app/page.tsx',
-    'app/providers.tsx',
-    'components/Header.tsx',
-    'components/QuoteCard.tsx'
+    "package.json",
+    "tsconfig.json",
+    "tailwind.config.js",
+    "app/globals.css",
+    "app/layout.tsx",
+    "app/providers.tsx",
+    "app/page.tsx",
+    "app/scan/page.tsx",
+    "app/jobs/page.tsx",
+    "app/jobs/[id]/page.tsx",
+    "app/reports/page.tsx",
+    "app/report/[id]/page.tsx",
+    "app/owner/page.tsx",
+    "app/ledger/page.tsx",
+    "app/traces/page.tsx",
+    "app/limits/page.tsx",
+    "app/security-tests/page.tsx",
+    "app/pause/page.tsx",
+    "components/AppShell.tsx",
+    "components/LedgerFeed.tsx",
+    "components/ScanPaymentStep.tsx",
+    "components/WalletLimitsPanel.tsx",
+    "components/EmergencyPausePanel.tsx",
+    "components/Footer.tsx",
+    "components/LaunchContext.tsx",
+    "components/ArchitectureDiagram.tsx",
+    "components/CodeEditor.tsx",
+    "components/CountUp.tsx",
+    "components/ReportView.tsx",
+    "components/QuoteCard.tsx",
+    "components/CopyButton.tsx",
+    "components/SeverityBadge.tsx",
+    "components/Skeleton.tsx",
+    "components/FindingRow.tsx",
+    "components/TraceDrawer.tsx",
+    "components/ConfirmDialog.tsx",
+    "lib/types.ts",
+    "lib/format.ts",
+    "lib/sampleData.ts",
+    "lib/mockData.ts",
+    "lib/api.ts",
+    "lib/wagmi.ts"
   ];
 
   for (const file of requiredFiles) {
-    const fullPath = path.resolve(__dirname, '..', file);
+    const fullPath = path.resolve(__dirname, "..", file);
     assert(fs.existsSync(fullPath), `Missing required dashboard file: ${file}`);
   }
 
-  // Validate package.json
-  const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
-  assert(pkg.name === 'auditagent-dashboard', 'Unexpected package name');
-  assert(pkg.dependencies.next, 'Missing next dependency');
-  assert(pkg.dependencies.wagmi, 'Missing wagmi dependency');
+  console.log("2. Checking full-width layout, ledger identity, and sidebar structure...");
+  const layoutSrc = fs.readFileSync(path.resolve(__dirname, "../app/layout.tsx"), "utf8");
+  assert(!layoutSrc.includes("max-w-[1200px]"), "Root layout must not constrain pages to a narrow centered column");
 
-  console.log('Dashboard module validation PASSED (All files & config verified).');
+  const shellSrc = fs.readFileSync(path.resolve(__dirname, "../components/AppShell.tsx"), "utf8");
+  assert(shellSrc.includes("240") && shellSrc.includes("64"), "AppShell must define 240px expanded and 64px collapsed widths");
+  assert(shellSrc.includes("aria-expanded={!isCollapsed}"), "Sidebar toggle must include aria-expanded");
+  assert(shellSrc.includes('e.key.toLowerCase() === "b"'), "AppShell must support Ctrl+B shortcut");
+  assert(!shellSrc.includes("localStorage"), "Sidebar collapse state must stay in session memory, not localStorage");
+  for (const route of ["/scan", "/jobs", "/reports", "/owner", "/ledger", "/traces", "/limits", "/security-tests", "/pause"]) {
+    assert(shellSrc.includes(`"${route}"`), `Sidebar missing route ${route}`);
+  }
+
+  const globalsCss = fs.readFileSync(path.resolve(__dirname, "../app/globals.css"), "utf8");
+  assert(globalsCss.includes("#0A0A0B"), "Missing dark background #0A0A0B");
+  assert(globalsCss.includes("prefers-color-scheme: light"), "Missing light mode media query");
+  assert(globalsCss.includes("#6366F1"), "Missing indigo #6366F1 accent");
+
+  const srcFiles = [
+    ...collectFiles(path.resolve(__dirname, "../app")),
+    ...collectFiles(path.resolve(__dirname, "../components")),
+    ...collectFiles(path.resolve(__dirname, "../lib"))
+  ];
+  for (const f of srcFiles) {
+    const content = fs.readFileSync(f, "utf8");
+    assert(!content.toLowerCase().includes("#2dd4bf"), `Found leftover teal color in ${f}`);
+  }
+
+  const landingSrc = fs.readFileSync(path.resolve(__dirname, "../app/page.tsx"), "utf8");
+  assert(
+    landingSrc.includes("Smart contract triage by an agent that keeps its own books."),
+    "Landing page missing updated hero headline"
+  );
+  assert(landingSrc.includes('triggerLaunch(e.currentTarget, "/scan")'), "Landing page missing Let's go -> /scan transition");
+  assert(landingSrc.includes('href="/report/sample"'), "Landing page missing link to sample report");
+
+  const ledgerSrc = fs.readFileSync(path.resolve(__dirname, "../components/LedgerFeed.tsx"), "utf8");
+  assert(ledgerSrc.includes("Simulated activity"), "LedgerFeed must label simulated activity clearly");
+  assert(ledgerSrc.includes("h-[352px]") && ledgerSrc.includes("h-[44px]"), "LedgerFeed must lock 8x44px fixed height");
+  assert(ledgerSrc.includes("IntersectionObserver") && ledgerSrc.includes("visibilitychange"), "LedgerFeed must pause off-screen/hidden");
+  assert(!landingSrc.includes("hero-dot-grid") && !globalsCss.includes("hero-dot-grid"), "Hero dot-grid must be removed");
+  assert(!landingSrc.includes("border-l border-border/40"), "Vertical column hairlines must be removed");
+
+  const scanSrc = fs.readFileSync(path.resolve(__dirname, "../app/scan/page.tsx"), "utf8");
+  assert(scanSrc.includes('dynamic('), "/scan must lazy-load heavy editor/wallet components");
+
+  const launchCtxSrc = fs.readFileSync(path.resolve(__dirname, "../components/LaunchContext.tsx"), "utf8");
+  assert(launchCtxSrc.includes("router.prefetch"), "LaunchProvider must prefetch /scan and sidebar routes");
+  assert(!launchCtxSrc.includes("localStorage"), "Onboarding dismissal must stay in session memory, not localStorage");
+
+  const apiSrc = fs.readFileSync(path.resolve(__dirname, "../lib/api.ts"), "utf8");
+  assert(apiSrc.includes("NEXT_PUBLIC_API_URL"), "lib/api.ts must read NEXT_PUBLIC_API_URL");
+  assert(
+    fs.existsSync(path.resolve(__dirname, "../.env.example")),
+    "Missing dashboard/.env.example"
+  );
+
+  console.log("3. Testing formatting helpers & /report/sample...");
+  const format = loadTsModule("lib/format.ts");
+  assert.strictEqual(
+    format.truncateAddress("0x12ab34567890abcdef1234567890abcdef89ef"),
+    "0x12ab…89ef"
+  );
+  assert.strictEqual(format.formatRawUsdc("15000000"), "15.00");
+
+  console.log("4. Testing end-to-end mock fallback flow & sample report...");
+  const origFetch = global.fetch;
+  global.fetch = async () => {
+    throw new Error("ECONNREFUSED simulated offline API");
+  };
+
+  try {
+    const api = loadTsModule("lib/api.ts");
+    const sampleRes = await api.fetchReport("sample");
+    assert.strictEqual(sampleRes.data.target_contract, "TreasuryVault");
+
+    const sampleContract = `pragma solidity ^0.8.20;
+contract VaultCheck {
+  mapping(address => uint256) balances;
+  function withdraw() external {
+    (bool ok, ) = msg.sender.call{value: balances[msg.sender]}("");
+    require(ok);
+  }
+}`;
+
+    const quoteRes = await api.requestQuote(sampleContract, "standard");
+    assert.strictEqual(quoteRes.isMock, true);
+    assert.strictEqual(quoteRes.data.price_usdc, 15);
+
+    const jobRes = await api.submitPaidJob({
+      customer_address: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+      contract_source: sampleContract,
+      scan_depth: "standard",
+      tx_hash: "0x" + "a".repeat(64)
+    });
+    assert.strictEqual(jobRes.isMock, true);
+
+    const reportRes = await api.fetchReport(jobRes.data.job_id);
+    assert.strictEqual(reportRes.data.target_contract, "VaultCheck");
+
+    const traceRes = await api.fetchJobTrace(jobRes.data.job_id);
+    assert(traceRes.data.length >= 4);
+
+    const pnlRes = await api.fetchAgentPnL();
+    assert(pnlRes.data.total_jobs >= 3);
+
+    const paused = await api.pauseAgent("owner-test");
+    assert.strictEqual(paused.data.is_paused, true);
+    const unpaused = await api.unpauseAgent("owner-test");
+    assert.strictEqual(unpaused.data.is_paused, false);
+  } finally {
+    global.fetch = origFetch;
+  }
+
+  console.log("All dashboard shell & route tests PASSED.");
+  process.exit(0);
 }
 
-runTest();
+runTests().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

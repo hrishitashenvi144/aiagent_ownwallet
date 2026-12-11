@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from pydantic import BaseModel, Field
 
 class QuoteRequest(BaseModel):
@@ -45,8 +45,8 @@ class AgentStatusResponse(BaseModel):
     uptime_seconds: float
 
 class PauseRequest(BaseModel):
-    paused: bool
-    signature: str
+    paused: bool = True
+    signature: Optional[str] = None
 
 class StepTrace(BaseModel):
     step_number: int
@@ -69,3 +69,20 @@ class ActionApprovalRequest(BaseModel):
 class ActionApprovalResponse(BaseModel):
     action_id: str
     status: str
+
+class JobPnLItem(BaseModel):
+    job_id: str
+    scan_depth: str
+    status: str
+    revenue_usdc: float
+    cost_usd: float
+    profit_usd: float
+    created_at: str
+
+class AgentPnLResponse(BaseModel):
+    total_jobs: int
+    total_revenue_usdc: float
+    total_cost_usd: float
+    total_profit_usd: float
+    profit_margin_pct: float
+    jobs: List[JobPnLItem]

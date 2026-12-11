@@ -147,6 +147,29 @@ paths:
         '404':
           description: Job or report not found
 
+  /jobs/{job_id}/trace:
+    get:
+      summary: Retrieve persisted execution trace for a job
+      description: Returns ordered step-by-step execution trace (input, tool call, output, cost, latency, rationale).
+      operationId: getJobTrace
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Array of execution trace entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StepTrace'
+        '404':
+          description: Job not found
+
   /jobs/{job_id}/traces:
     get:
       summary: Retrieve execution traces for the job agent loop
@@ -196,6 +219,18 @@ paths:
         '404':
           description: Job or pending action not found
 
+  /agent/pnl:
+    get:
+      summary: Get agent revenue, costs, and profit per job and in total
+      operationId: getAgentPnL
+      responses:
+        '200':
+          description: Profit and loss summary across all recorded jobs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentPnLResponse'
+
   /agent/status:
     get:
       summary: Get agent operational status, wallet balance and risk metrics
@@ -237,12 +272,13 @@ paths:
           application/json:
             schema:
               type: object
-              required: [paused, signature]
+              required: [paused]
               properties:
                 paused:
                   type: boolean
                 signature:
                   type: string
+                  nullable: true
                   description: EIP-712 or ECDSA signature from contract owner
       responses:
         '200':
@@ -256,8 +292,51 @@ paths:
                     type: string
                   is_paused:
                     type: boolean
+                  tx_hash:
+                    type: string
+                    nullable: true
+                  onchain:
+                    type: boolean
         '403':
           description: Unauthorized owner signature
+
+  /owner/unpause:
+    post:
+      summary: Owner override to resume agent operations on-chain
+      operationId: unpauseAgent
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                paused:
+                  type: boolean
+                  default: false
+                signature:
+                  type: string
+                  nullable: true
+                  description: Optional owner signature when RPC is offline
+      responses:
+        '200':
+          description: Agent resumed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  is_paused:
+                    type: boolean
+                  tx_hash:
+                    type: string
+                    nullable: true
+                  onchain:
+                    type: boolean
+        '403':
+          description: Unauthorized or missing owner key
 
 components:
   schemas:
@@ -489,3 +568,43 @@ components:
         status:
           type: string
           enum: [approved, rejected, expired]
+
+    JobPnLItem:
+      type: object
+      required: [job_id, scan_depth, status, revenue_usdc, cost_usd, profit_usd, created_at]
+      properties:
+        job_id:
+          type: string
+        scan_depth:
+          type: string
+          enum: [quick, standard, deep]
+        status:
+          type: string
+        revenue_usdc:
+          type: number
+        cost_usd:
+          type: number
+        profit_usd:
+          type: number
+        created_at:
+          type: string
+          format: date-time
+
+    AgentPnLResponse:
+      type: object
+      required: [total_jobs, total_revenue_usdc, total_cost_usd, total_profit_usd, profit_margin_pct, jobs]
+      properties:
+        total_jobs:
+          type: integer
+        total_revenue_usdc:
+          type: number
+        total_cost_usd:
+          type: number
+        total_profit_usd:
+          type: number
+        profit_margin_pct:
+          type: number
+        jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/JobPnLItem'

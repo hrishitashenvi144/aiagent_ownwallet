@@ -9,12 +9,14 @@
     "test": "node tests/dashboard.test.js"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.51.0",
+    "framer-motion": "^11.3.0",
+    "lucide-react": "^0.378.0",
     "next": "^14.2.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "viem": "^2.17.0",
-    "wagmi": "^2.10.0",
-    "lucide-react": "^0.378.0"
+    "wagmi": "^2.10.0"
   },
   "devDependencies": {
     "@types/node": "^20",
