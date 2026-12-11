@@ -20,6 +20,7 @@ GROUND_TRUTH = {
             "detectors": ["unchecked-lowlevel"],
         }
     ],
+    "SafeVault.sol": [],
 }
 
 
@@ -82,7 +83,7 @@ def run_benchmark(
     contract_results = []
 
     for contract_path in contract_files:
-        source_code = contract_path.read_text(encoding="utf-8")
+        source_code = contract_path.read_text(encoding="utf-8-sig")
 
         report = run_analysis(
             source_code=source_code,
