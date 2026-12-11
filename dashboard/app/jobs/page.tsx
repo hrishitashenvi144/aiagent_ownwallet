@@ -34,19 +34,6 @@ export default function JobsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">Jobs</h1>
-          <p className="mt-1 text-sm text-muted">Completed contract scans and triage reports.</p>
-        </div>
-        <Link
-          href="/scan"
-          className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover focus:outline-none focus:ring-2 focus:ring-accent"
-        >
-          New scan
-        </Link>
-      </div>
-
       {isMock && <MockFallbackNotice />}
       {error && <ErrorBanner message={error} onRetry={loadJobs} />}
 
@@ -66,7 +53,7 @@ export default function JobsPage() {
       ) : (
         <div className="overflow-x-auto rounded-lg border border-border bg-surface">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-border bg-surface-muted text-xs font-medium text-muted">
+            <thead className="border-b border-border bg-surface-muted font-mono text-xs uppercase text-muted">
               <tr>
                 <th className="px-4 py-3">Job ID</th>
                 <th className="px-4 py-3">Tier</th>

@@ -57,8 +57,8 @@ export function ArchitectureDiagram() {
           <div className="rounded-lg border border-border bg-background p-3.5">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium text-muted">Analysis Sandbox</p>
-              <span className="rounded border border-border bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium text-muted">
-                Stub / planned
+              <span className="rounded border border-border bg-surface-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted">
+                soon
               </span>
             </div>
             <p className="mt-1 text-xs text-foreground">

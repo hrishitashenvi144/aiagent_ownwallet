@@ -2,10 +2,11 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronRight } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { ArchitectureDiagram } from "@/components/ArchitectureDiagram";
 import { useLaunch } from "@/components/LaunchContext";
+import { LedgerFeed } from "@/components/LedgerFeed";
 import { SeverityBadge, VerifiedBadge } from "@/components/SeverityBadge";
 import { TREASURY_VAULT_SAMPLE } from "@/lib/sampleData";
 
@@ -13,7 +14,7 @@ const HOW_IT_WORKS = [
   {
     step: "01",
     title: "Paste Solidity",
-    detail: "Paste contract source or upload a .sol file in the workspace."
+    detail: "Paste contract source or upload a .sol file in the scan workspace."
   },
   {
     step: "02",
@@ -23,7 +24,7 @@ const HOW_IT_WORKS = [
   {
     step: "03",
     title: "Sandboxed loop",
-    detail: "Agent plans tools inside its budget cap and verifies critical findings."
+    detail: "Agent plans tools inside its 70% spend cap and logs every step."
   },
   {
     step: "04",
@@ -80,7 +81,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Is my code kept private?",
-    a: "Submitted code is stored locally in the agent SQLite database for that job and wrapped as untrusted data in prompts. The full Docker sandbox isolation runner for Slither/Aderyn is currently planned."
+    a: "Submitted code is stored locally in the agent SQLite database for that job and wrapped as untrusted data in prompts. Full Docker sandbox execution for Slither and Aderyn is marked soon."
   },
   {
     q: "What is Base Sepolia testnet?",
@@ -98,79 +99,111 @@ export default function LandingPage() {
   const sectionMotion = (delay = 0) => ({
     initial: prefersReduced ? { opacity: 0 } : { opacity: 0, y: 12 },
     whileInView: { opacity: 1, y: 0 },
-    viewport: { once: true, amount: 0.15 },
+    viewport: { once: true, amount: 0.12 },
     transition: { duration: 0.4, delay, ease: [0.22, 1, 0.36, 1] as const }
   });
 
   return (
-    <div className="space-y-24 pb-16">
-      {/* 1. Centered Hero */}
-      <section className="relative overflow-hidden pt-10 pb-4 sm:pt-14">
-        <div className="hero-dot-grid pointer-events-none absolute inset-0 -z-10" aria-hidden="true" />
+    <div className="relative w-full overflow-x-hidden">
+      {/* Subtle 12-column vertical hairlines spanning full viewport height */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 grid grid-cols-4 px-5 opacity-40 lg:grid-cols-12 lg:px-10"
+      >
+        {Array.from({ length: 12 }).map((_, i) => (
+          <div
+            key={i}
+            className={`h-full border-l border-border/40 ${i === 11 ? "border-r" : ""} ${
+              i >= 4 ? "hidden lg:block" : ""
+            }`}
+          />
+        ))}
+      </div>
 
-        <div className="mx-auto max-w-2xl text-center">
-          <motion.h1
-            initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
-            className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl"
-          >
-            Security triage for smart contracts, run by an autonomous agent.
-          </motion.h1>
+      {/* 1. Split Hero + Connected Code/Report Preview */}
+      <section className="relative z-10 w-full border-b border-border px-5 py-12 lg:px-10 lg:py-16">
+        <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12">
+          {/* Left ~45%: Left-aligned hero */}
+          <div className="lg:col-span-5 space-y-5">
+            <motion.p
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.35 }}
+              className="font-mono text-xs uppercase tracking-wider text-muted"
+            >
+              AGENT-RUN SECURITY TRIAGE · BASE SEPOLIA TESTNET
+            </motion.p>
 
-          <motion.p
-            initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.42, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
-            className="mt-4 text-base text-muted"
-          >
-            Paste Solidity, pay in testnet USDC, get a ranked report. The agent has its own
-            wallet, enforced spending limits, and keeps its own books.
-          </motion.p>
+            <motion.h1
+              initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.42, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+              className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl lg:text-[44px] lg:leading-[1.1]"
+            >
+              Smart contract triage by an agent that keeps its own books.
+            </motion.h1>
 
+            <motion.p
+              initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.42, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
+              className="max-w-xl text-base text-muted"
+            >
+              Paste Solidity, pay in testnet USDC, get a ranked report with proof. The agent&apos;s
+              wallet has limits enforced on-chain.
+            </motion.p>
+
+            <motion.div
+              initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.42, delay: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="flex flex-wrap items-center gap-5 pt-1"
+            >
+              <button
+                type="button"
+                onClick={(e) => triggerLaunch(e.currentTarget, "/scan")}
+                className="rounded-lg bg-accent px-5 py-2.5 text-sm font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover focus:outline-none focus:ring-2 focus:ring-accent"
+              >
+                Let&apos;s go
+              </button>
+
+              <Link
+                href="/report/sample"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-accent hover:underline focus:outline-none focus:ring-2 focus:ring-accent rounded"
+              >
+                View sample report
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            </motion.div>
+
+            <p className="font-mono text-xs text-muted">
+              Testnet only. Pre-audit triage, not a certified audit.
+            </p>
+          </div>
+
+          {/* Right ~55%: Ledger feed bleeding off right edge */}
           <motion.div
-            initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.42, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
-            className="mt-7 flex flex-wrap items-center justify-center gap-3"
+            initial={prefersReduced ? { opacity: 0 } : { opacity: 0, x: 14 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.45, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            className="lg:col-span-7 lg:-mr-12"
           >
-            <button
-              type="button"
-              onClick={(e) => triggerLaunch(e.currentTarget, "/scan")}
-              className="rounded-lg bg-accent px-5 py-2.5 text-sm font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover focus:outline-none focus:ring-2 focus:ring-accent"
-            >
-              Let&apos;s go
-            </button>
-            <Link
-              href="/report/sample"
-              className="rounded-lg border border-border bg-surface px-5 py-2.5 text-sm font-medium text-foreground transition-colors hover:border-border-hover focus:outline-none focus:ring-2 focus:ring-accent"
-            >
-              View sample report
-            </Link>
+            <LedgerFeed />
           </motion.div>
-
-          <motion.p
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.4, delay: 0.18 }}
-            className="mt-4 text-xs text-muted"
-          >
-            Testnet only. Pre-audit triage, not a certified audit.
-          </motion.p>
         </div>
 
-        {/* 2. Product Preview: Code window + Report card */}
+        {/* Connected TreasuryVault Code Window + Report Card Panel */}
         <motion.div
           initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.48, delay: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          className="mt-12 grid grid-cols-1 gap-4 lg:grid-cols-12"
+          transition={{ duration: 0.48, delay: 0.24, ease: [0.22, 1, 0.36, 1] }}
+          className="mt-12 grid grid-cols-1 divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface lg:grid-cols-12 lg:divide-x lg:divide-y-0"
         >
           {/* Left: TreasuryVault code window */}
-          <div className="overflow-hidden rounded-lg border border-border bg-surface lg:col-span-7">
-            <div className="flex items-center justify-between border-b border-border px-4 py-2.5 text-xs">
+          <div className="lg:col-span-7">
+            <div className="flex items-center justify-between border-b border-border bg-surface-muted px-4 py-2.5 text-xs">
               <span className="font-mono text-foreground">TreasuryVault.sol</span>
-              <span className="text-muted">Example input</span>
+              <span className="font-mono text-muted">Example input</span>
             </div>
             <div className="overflow-x-auto p-4 font-mono text-xs leading-6">
               {sampleLines.map((line, i) => (
@@ -184,11 +217,11 @@ export default function LandingPage() {
             </div>
           </div>
 
-          {/* Right: Sample finding preview */}
-          <div className="flex flex-col justify-between rounded-lg border border-border bg-surface p-5 lg:col-span-5">
+          {/* Right: Connected report panel */}
+          <div className="flex flex-col justify-between p-5 lg:col-span-5">
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
-                <span className="text-xs font-medium text-muted">Example report output</span>
+                <span className="font-mono text-xs text-muted">REPORT PREVIEW</span>
                 <span className="font-mono text-xs tabular-nums text-foreground">Risk 69/100</span>
               </div>
 
@@ -207,19 +240,21 @@ export default function LandingPage() {
               </div>
 
               <p className="text-sm text-muted">
-                ETH is transferred before resetting <span className="font-mono text-foreground">balances[msg.sender]</span>, allowing recursive withdrawals.
+                ETH is transferred before resetting{" "}
+                <span className="font-mono text-foreground">balances[msg.sender]</span>, allowing
+                recursive withdrawals.
               </p>
 
               <div className="rounded-lg border border-border bg-background p-3">
-                <p className="text-xs font-medium text-muted">Suggested fix</p>
+                <p className="font-mono text-[11px] uppercase text-muted">Suggested fix</p>
                 <p className="mt-1 text-xs text-foreground">
-                  Update balances[msg.sender] = 0 before the external call and add ReentrancyGuard.
+                  Set balances[msg.sender] = 0 before the external call and add ReentrancyGuard.
                 </p>
               </div>
             </div>
 
-            <div className="mt-5 flex items-center justify-between border-t border-border pt-3 text-xs text-muted">
-              <span className="font-mono">test/PoCReentrancy.t.sol</span>
+            <div className="mt-6 flex items-center justify-between border-t border-border pt-3 text-xs">
+              <span className="font-mono text-muted">test/PoCReentrancy.t.sol</span>
               <Link href="/report/sample" className="font-medium text-accent hover:underline">
                 Open sample report
               </Link>
@@ -228,13 +263,17 @@ export default function LandingPage() {
         </motion.div>
       </section>
 
-      {/* 3. How it works: 4 steps with scroll-drawn connecting line */}
-      <motion.section id="how-it-works" {...sectionMotion()} className="scroll-mt-20 space-y-6">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight text-foreground">How it works</h2>
-          <p className="mt-1 text-sm text-muted">
-            One deterministic loop from contract submission to verified report.
-          </p>
+      {/* 2. How it works (horizontal rail, full-width 1px section divider) */}
+      <motion.section
+        id="how-it-works"
+        {...sectionMotion()}
+        className="relative z-10 scroll-mt-16 border-b border-border px-5 py-14 lg:px-10"
+      >
+        <div className="mb-8">
+          <p className="font-mono text-xs uppercase tracking-wider text-muted">Workflow</p>
+          <h2 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">
+            How it works
+          </h2>
         </div>
 
         <div className="relative">
@@ -252,7 +291,7 @@ export default function LandingPage() {
             {HOW_IT_WORKS.map((item) => (
               <div
                 key={item.step}
-                className="relative rounded-lg border border-border bg-surface p-4 transition-colors hover:border-border-hover"
+                className="relative rounded-lg border border-border bg-surface p-5 transition-colors hover:border-border-hover"
               >
                 <span className="inline-block rounded border border-border bg-background px-2 py-0.5 font-mono text-xs font-medium text-accent">
                   {item.step}
@@ -265,24 +304,26 @@ export default function LandingPage() {
         </div>
       </motion.section>
 
-      {/* 4. Wallet safety: compact table */}
-      <motion.section id="security" {...sectionMotion()} className="scroll-mt-20 space-y-5">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight text-foreground">
+      {/* 3. Wallet safety (compact full-width table) */}
+      <motion.section
+        id="security"
+        {...sectionMotion()}
+        className="relative z-10 scroll-mt-16 border-b border-border px-5 py-14 lg:px-10"
+      >
+        <div className="mb-6">
+          <p className="font-mono text-xs uppercase tracking-wider text-muted">On-chain rules</p>
+          <h2 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">
             Wallet safety limits
           </h2>
-          <p className="mt-1 text-sm text-muted">
-            Enforced directly by AgentWallet on-chain, independent of the AI loop.
-          </p>
         </div>
 
         <div className="overflow-x-auto rounded-lg border border-border bg-surface">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-border bg-surface-muted text-xs font-medium text-muted">
+            <thead className="border-b border-border bg-surface-muted font-mono text-xs uppercase text-muted">
               <tr>
                 <th className="px-4 py-3">Rule</th>
                 <th className="px-4 py-3">What it does</th>
-                <th className="px-4 py-3 text-right">Default value</th>
+                <th className="px-4 py-3 text-right">Default</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -300,73 +341,91 @@ export default function LandingPage() {
         </div>
       </motion.section>
 
-      {/* 5. Under the hood */}
-      <motion.section {...sectionMotion()} className="space-y-5">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight text-foreground">Under the hood</h2>
-          <p className="mt-1 text-sm text-muted">
-            How a single paid job flows across the client, backend agent, sandbox, and contracts.
-          </p>
+      {/* 4. Under the hood (animated architecture diagram) */}
+      <motion.section
+        {...sectionMotion()}
+        className="relative z-10 border-b border-border px-5 py-14 lg:px-10"
+      >
+        <div className="mb-6">
+          <p className="font-mono text-xs uppercase tracking-wider text-muted">Architecture</p>
+          <h2 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">
+            Under the hood
+          </h2>
         </div>
 
         <ArchitectureDiagram />
       </motion.section>
 
-      {/* 6. FAQ */}
-      <motion.section id="faq" {...sectionMotion()} className="scroll-mt-20 space-y-5">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight text-foreground">FAQ</h2>
-        </div>
+      {/* 5. FAQ */}
+      <motion.section
+        id="faq"
+        {...sectionMotion()}
+        className="relative z-10 scroll-mt-16 border-b border-border px-5 py-14 lg:px-10"
+      >
+        <div className="max-w-3xl space-y-5">
+          <div>
+            <p className="font-mono text-xs uppercase tracking-wider text-muted">Details</p>
+            <h2 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">FAQ</h2>
+          </div>
 
-        <div className="overflow-hidden rounded-lg border border-border bg-surface">
-          {FAQ_ITEMS.map((item, idx) => {
-            const expanded = openFaq === idx;
-            return (
-              <div key={item.q} className="border-b border-border last:border-b-0">
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  onClick={() => setOpenFaq(expanded ? null : idx)}
-                  className="flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left text-sm font-medium text-foreground hover:bg-surface-muted focus:outline-none focus:ring-2 focus:ring-inset focus:ring-accent"
-                >
-                  <span>{item.q}</span>
-                  {expanded ? (
-                    <ChevronDown className="h-4 w-4 shrink-0 text-muted" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
+          <div className="overflow-hidden rounded-lg border border-border bg-surface">
+            {FAQ_ITEMS.map((item, idx) => {
+              const expanded = openFaq === idx;
+              return (
+                <div key={item.q} className="border-b border-border last:border-b-0">
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    onClick={() => setOpenFaq(expanded ? null : idx)}
+                    className="flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left text-sm font-medium text-foreground hover:bg-surface-muted focus:outline-none focus:ring-2 focus:ring-inset focus:ring-accent"
+                  >
+                    <span>{item.q}</span>
+                    {expanded ? (
+                      <ChevronDown className="h-4 w-4 shrink-0 text-muted" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
+                    )}
+                  </button>
+                  {expanded && (
+                    <div className="border-t border-border bg-surface-muted/30 px-4 py-3 text-sm text-muted">
+                      {item.a}
+                    </div>
                   )}
-                </button>
-                {expanded && (
-                  <div className="border-t border-border bg-surface-muted/30 px-4 py-3 text-sm text-muted">
-                    {item.a}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+                </div>
+              );
+            })}
+          </div>
         </div>
       </motion.section>
 
-      {/* 7. Final CTA */}
-      <motion.section
-        {...sectionMotion()}
-        className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-surface p-6"
-      >
-        <div>
-          <h2 className="text-base font-semibold text-foreground">
-            Run a pre-audit triage scan on Base Sepolia
-          </h2>
-          <p className="mt-1 text-sm text-muted">
-            Paste a Solidity contract or try the built-in TreasuryVault example.
-          </p>
+      {/* 6. Final CTA */}
+      <motion.section {...sectionMotion()} className="relative z-10 px-5 py-14 lg:px-10">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-surface p-6">
+          <div>
+            <h2 className="text-lg font-semibold text-foreground">
+              Run a pre-audit triage scan on Base Sepolia
+            </h2>
+            <p className="mt-1 text-sm text-muted">
+              Open the scan workspace or inspect the built-in TreasuryVault sample report.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <Link
+              href="/report/sample"
+              className="text-sm font-medium text-accent hover:underline"
+            >
+              View sample report
+            </Link>
+            <button
+              type="button"
+              onClick={(e) => triggerLaunch(e.currentTarget, "/scan")}
+              className="rounded-lg bg-accent px-5 py-2.5 text-sm font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              Let&apos;s go
+            </button>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={(e) => triggerLaunch(e.currentTarget, "/scan")}
-          className="rounded-lg bg-accent px-5 py-2.5 text-sm font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover focus:outline-none focus:ring-2 focus:ring-accent"
-        >
-          Let&apos;s go
-        </button>
       </motion.section>
     </div>
   );
