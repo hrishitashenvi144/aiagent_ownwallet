@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 
@@ -49,7 +49,7 @@ def get_mock_report(job_id: str = "mock-job-123", scan_depth: str = "standard") 
     findings = get_mock_findings()
     return {
         "job_id": job_id,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "scan_depth": scan_depth,
         "target_contract": "VulnerableVault",
         "summary": {

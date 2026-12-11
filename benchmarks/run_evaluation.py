@@ -2,7 +2,7 @@
 
 import html
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 
@@ -119,7 +119,7 @@ def main() -> None:
     metrics = run_benchmark()
     elapsed = perf_counter() - started
 
-    generated_at = datetime.now(timezone.utc).isoformat()
+    generated_at = datetime.now(UTC).isoformat()
     contract_count = metrics["contracts_evaluated"]
     average_seconds = elapsed / contract_count if contract_count else 0.0
 
