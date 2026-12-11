@@ -2,7 +2,23 @@ import json
 from pathlib import Path
 from typing import Any
 
-from analysis.runner import run_analysis
+
+def _load_analysis_runner():
+    """Load the analysis package when this script runs from the repo root."""
+    import sys
+
+    analysis_source = Path(__file__).resolve().parents[1] / "analysis"
+    source_path = str(analysis_source)
+
+    if source_path not in sys.path:
+        sys.path.insert(0, source_path)
+
+    from analysis.runner import run_analysis
+
+    return run_analysis
+
+
+run_analysis = _load_analysis_runner()
 
 # Ground-truth labels for our currently available sample contracts.
 # Detector names are matched against the IDs, titles and descriptions
