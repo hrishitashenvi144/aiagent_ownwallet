@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
-from typing import Dict, Any, List
+from typing import Any
 
-def get_mock_findings() -> List[Dict[str, Any]]:
+
+def get_mock_findings() -> list[dict[str, Any]]:
     return [
         {
             "id": "SWC-107-001",
@@ -44,7 +45,7 @@ def get_mock_findings() -> List[Dict[str, Any]]:
         }
     ]
 
-def get_mock_report(job_id: str = "mock-job-123", scan_depth: str = "standard") -> Dict[str, Any]:
+def get_mock_report(job_id: str = "mock-job-123", scan_depth: str = "standard") -> dict[str, Any]:
     findings = get_mock_findings()
     return {
         "job_id": job_id,

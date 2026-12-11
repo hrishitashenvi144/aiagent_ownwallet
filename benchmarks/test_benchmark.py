@@ -1,21 +1,61 @@
-import os
-from benchmarks.runner import run_benchmark
 
-def test_benchmark_runner_evaluates_samples():
-    sample_dir = os.path.join(os.path.dirname(__file__), "datasets/sample_contracts")
-    results = run_benchmark(sample_dir, compare_baselines=True, assert_thresholds=True)
-    
-    agentic = results["auditagent_agentic"]
-    assert agentic["contracts_evaluated"] >= 2
-    assert agentic["precision"] >= 0.85
-    assert agentic["recall"] >= 0.80
-    assert agentic["false_positive_rate"] <= 0.15
-    assert agentic["exploit_verification_rate"] >= 0.70
-    assert "SimpleReentrancy.sol" in agentic["contracts"]
+from benchmarks import runner
 
-    # Verify baseline comparisons are present
-    baselines = results["baselines"]
-    assert "slither_alone" in baselines
-    assert "raw_llm_alone" in baselines
-    assert "pipeline_unverified" in baselines
-    assert baselines["slither_alone"]["false_positive_rate"] > agentic["false_positive_rate"]
+
+def test_benchmark_calculates_real_metrics(monkeypatch, tmp_path):
+    # Create sample contracts expected by the benchmark ground truth.
+    (tmp_path / "SimpleReentrancy.sol").write_text(
+        "contract SimpleReentrancy {}",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "UncheckedCall.sol").write_text(
+        "contract UncheckedCall {}",
+        encoding="utf-8",
+    )
+
+    # Mock the analyzer to test metric calculations independently of Docker.
+    def fake_run_analysis(source_code, scan_depth, job_id):
+        if "SimpleReentrancy" in source_code:
+            findings = [
+                {
+                    "id": "SLITHER-REENTRANCY-ETH",
+                    "title": "Slither: reentrancy-eth",
+                    "severity": "High",
+                }
+            ]
+        else:
+            # Deliberately unexpected finding.
+            findings = [
+                {
+                    "id": "SLITHER-UNEXPECTED",
+                    "title": "Unexpected detector",
+                    "severity": "Low",
+                }
+            ]
+
+        return {
+            "job_id": job_id,
+            "scan_depth": scan_depth,
+            "findings": findings,
+        }
+
+    monkeypatch.setattr(
+        runner,
+        "run_analysis",
+        fake_run_analysis,
+    )
+
+    results = runner.run_benchmark(
+        dataset_dir=tmp_path,
+        scan_depth="quick",
+    )
+
+    assert results["contracts_evaluated"] == 2
+    assert results["true_positives"] == 1
+    assert results["false_positives"] == 1
+    assert results["false_negatives"] == 1
+
+    assert results["precision_rate"] == 0.5
+    assert results["recall_rate"] == 0.5
+    assert results["f1_score"] == 0.5
