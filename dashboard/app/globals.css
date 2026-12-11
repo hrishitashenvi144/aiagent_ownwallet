@@ -49,13 +49,6 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.hero-dot-grid {
-  background-image: radial-gradient(var(--dot-color) 1px, transparent 1px);
-  background-size: 24px 24px;
-  mask-image: radial-gradient(ellipse 75% 65% at 50% 35%, #000 35%, transparent 100%);
-  -webkit-mask-image: radial-gradient(ellipse 75% 65% at 50% 35%, #000 35%, transparent 100%);
-}
-
 /* Styled scrollbar for the Solidity code editor */
 .editor-scroll::-webkit-scrollbar {
   width: 8px;

@@ -1,11 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { Check, Upload, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { useAccount, useConnect, useWriteContract } from "wagmi";
-import { CodeEditor } from "@/components/CodeEditor";
 import { CopyableAddress } from "@/components/CopyButton";
 import { useLaunch } from "@/components/LaunchContext";
 import QuoteCard from "@/components/QuoteCard";
@@ -20,7 +19,6 @@ import {
 } from "@/lib/api";
 import { formatRawUsdc, formatRelativeTime, formatUsd } from "@/lib/format";
 import { TREASURY_VAULT_SAMPLE } from "@/lib/sampleData";
-import { DEFAULT_USDC_ADDRESS, ERC20_TRANSFER_ABI } from "@/lib/wagmi";
 import {
   JobPnLItem,
   JobRecord,
@@ -28,6 +26,16 @@ import {
   QuoteResponse,
   ScanDepth
 } from "@/lib/types";
+
+const LazyCodeEditor = dynamic(
+  () => import("@/components/CodeEditor").then((m) => m.CodeEditor),
+  { ssr: false, loading: () => <Skeleton className="min-h-[420px]" /> }
+);
+
+const LazyScanPaymentStep = dynamic(
+  () => import("@/components/ScanPaymentStep").then((m) => m.ScanPaymentStep),
+  { ssr: false, loading: () => <Skeleton className="h-56" /> }
+);
 
 const FLOW_STEPS = [
   { num: 1, label: "Contract" },
@@ -47,10 +55,6 @@ export default function ScanPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prefersReduced = useReducedMotion();
   const { onboardingDismissed, dismissOnboarding } = useLaunch();
-
-  const { address, isConnected } = useAccount();
-  const { connect, connectors, isPending: isConnecting } = useConnect();
-  const { writeContractAsync, isPending: isPayingOnChain } = useWriteContract();
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [sourceCode, setSourceCode] = useState(TREASURY_VAULT_SAMPLE);
@@ -137,7 +141,7 @@ export default function ScanPage() {
 
   const handleContinueToPay = async () => {
     setError(null);
-    const customerAddr = address || "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+    const customerAddr = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
     try {
       const res = await initiateX402Payment({
         customer_address: customerAddr,
@@ -171,49 +175,6 @@ export default function ScanPage() {
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const handlePayWithWallet = async () => {
-    setError(null);
-    if (!isConnected || !address) {
-      const connector = connectors[0];
-      if (!connector) {
-        setError("No browser wallet detected. Connect MetaMask or use mock test proof.");
-        return;
-      }
-      connect({ connector });
-      return;
-    }
-    if (!quote) {
-      setError("Quote missing. Return to step 2 to refresh your quote.");
-      return;
-    }
-
-    const tokenAddr = (paymentInfo?.payment_token || DEFAULT_USDC_ADDRESS) as `0x${string}`;
-    const recipientAddr = (paymentInfo?.payment_address || quote.payment_recipient) as `0x${string}`;
-    const amountRaw = BigInt(paymentInfo?.required_amount_raw || quote.price_raw);
-
-    try {
-      const txHash = await writeContractAsync({
-        abi: ERC20_TRANSFER_ABI,
-        address: tokenAddr,
-        functionName: "transfer",
-        args: [recipientAddr, amountRaw]
-      });
-      await startJobWithTx(txHash, address);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message.split("\n")[0] : "USDC transfer was cancelled or failed."
-      );
-    }
-  };
-
-  const handleSimulatedPayment = async () => {
-    const randomHex = Array.from({ length: 64 }, () =>
-      Math.floor(Math.random() * 16).toString(16)
-    ).join("");
-    const customerAddr = address || "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
-    await startJobWithTx(`0x${randomHex}`, customerAddr);
   };
 
   useEffect(() => {
@@ -478,7 +439,7 @@ export default function ScanPage() {
                     </div>
                   </div>
 
-                  <CodeEditor value={sourceCode} onChange={setSourceCode} />
+                  <LazyCodeEditor value={sourceCode} onChange={setSourceCode} />
 
                   <div className="flex items-center justify-between pt-1">
                     <div className="flex items-center gap-3 text-xs text-muted">
@@ -596,80 +557,16 @@ export default function ScanPage() {
                   animate={{ opacity: 1, y: 0 }}
                   exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -6 }}
                   transition={{ duration: 0.2 }}
-                  className="space-y-5 rounded-lg border border-border bg-surface p-5 sm:p-6"
                 >
-                  <div>
-                    <h1 className="text-base font-semibold text-foreground">Pay with testnet USDC</h1>
-                    <p className="mt-0.5 text-xs text-muted">
-                      Send Base Sepolia USDC to the agent wallet. Payment proof is checked on-chain before running.
-                    </p>
-                  </div>
-
-                  <dl className="grid grid-cols-1 gap-4 rounded-lg border border-border bg-background p-4 text-xs sm:grid-cols-3">
-                    <div>
-                      <dt className="text-muted">Amount due</dt>
-                      <dd className="mt-1 text-sm font-semibold tabular-nums text-foreground">
-                        {(paymentInfo?.required_amount_usdc ?? quote?.price_usdc ?? 15).toFixed(2)} USDC
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted">Recipient wallet</dt>
-                      <dd className="mt-1">
-                        <CopyableAddress
-                          value={paymentInfo?.payment_address || quote?.payment_recipient}
-                        />
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted">Connected wallet</dt>
-                      <dd className="mt-1">
-                        {isConnected && address ? (
-                          <CopyableAddress value={address} />
-                        ) : (
-                          <span className="text-muted">Not connected</span>
-                        )}
-                      </dd>
-                    </div>
-                  </dl>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setStep(2)}
-                      disabled={submitting || isPayingOnChain}
-                      className="rounded-lg border border-border bg-background px-4 py-2 text-sm font-medium text-foreground hover:border-border-hover focus:outline-none focus:ring-2 focus:ring-accent"
-                    >
-                      Back
-                    </button>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      {(!isConnected || isMock) && (
-                        <button
-                          type="button"
-                          onClick={handleSimulatedPayment}
-                          disabled={submitting || isPayingOnChain}
-                          className="rounded-lg border border-border bg-background px-3.5 py-2 text-sm font-medium text-foreground hover:border-border-hover disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-accent"
-                        >
-                          {submitting ? "Submitting…" : "Use mock test proof"}
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={handlePayWithWallet}
-                        disabled={submitting || isPayingOnChain || isConnecting}
-                        className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-accent"
-                      >
-                        {isPayingOnChain
-                          ? "Confirm in wallet…"
-                          : submitting
-                          ? "Verifying payment…"
-                          : isConnected
-                          ? "Pay USDC & start scan"
-                          : "Connect wallet"}
-                      </button>
-                    </div>
-                  </div>
+                  <LazyScanPaymentStep
+                    quote={quote}
+                    paymentInfo={paymentInfo}
+                    isMock={isMock}
+                    submitting={submitting}
+                    onBack={() => setStep(2)}
+                    onSubmitTx={startJobWithTx}
+                    onError={setError}
+                  />
                 </motion.div>
               )}
             </AnimatePresence>

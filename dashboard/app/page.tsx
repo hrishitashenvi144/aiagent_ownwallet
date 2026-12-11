@@ -90,7 +90,7 @@ const FAQ_ITEMS = [
 ];
 
 export default function LandingPage() {
-  const { triggerLaunch } = useLaunch();
+  const { triggerLaunch, prefetchScan } = useLaunch();
   const prefersReduced = useReducedMotion();
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
@@ -104,24 +104,9 @@ export default function LandingPage() {
   });
 
   return (
-    <div className="relative w-full overflow-x-hidden">
-      {/* Subtle 12-column vertical hairlines spanning full viewport height */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0 grid grid-cols-4 px-5 opacity-40 lg:grid-cols-12 lg:px-10"
-      >
-        {Array.from({ length: 12 }).map((_, i) => (
-          <div
-            key={i}
-            className={`h-full border-l border-border/40 ${i === 11 ? "border-r" : ""} ${
-              i >= 4 ? "hidden lg:block" : ""
-            }`}
-          />
-        ))}
-      </div>
-
+    <div className="w-full overflow-x-hidden">
       {/* 1. Split Hero + Connected Code/Report Preview */}
-      <section className="relative z-10 w-full border-b border-border px-5 py-12 lg:px-10 lg:py-16">
+      <section className="w-full border-b border-border px-5 py-12 lg:px-10 lg:py-16">
         <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12">
           {/* Left ~45%: Left-aligned hero */}
           <div className="lg:col-span-5 space-y-5">
@@ -161,6 +146,8 @@ export default function LandingPage() {
             >
               <button
                 type="button"
+                onMouseEnter={prefetchScan}
+                onFocus={prefetchScan}
                 onClick={(e) => triggerLaunch(e.currentTarget, "/scan")}
                 className="rounded-lg bg-accent px-5 py-2.5 text-sm font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover focus:outline-none focus:ring-2 focus:ring-accent"
               >
@@ -419,6 +406,8 @@ export default function LandingPage() {
             </Link>
             <button
               type="button"
+              onMouseEnter={prefetchScan}
+              onFocus={prefetchScan}
               onClick={(e) => triggerLaunch(e.currentTarget, "/scan")}
               className="rounded-lg bg-accent px-5 py-2.5 text-sm font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover focus:outline-none focus:ring-2 focus:ring-accent"
             >

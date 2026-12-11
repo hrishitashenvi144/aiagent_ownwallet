@@ -68,6 +68,7 @@ async function runTests() {
     "app/pause/page.tsx",
     "components/AppShell.tsx",
     "components/LedgerFeed.tsx",
+    "components/ScanPaymentStep.tsx",
     "components/WalletLimitsPanel.tsx",
     "components/EmergencyPausePanel.tsx",
     "components/Footer.tsx",
@@ -131,8 +132,16 @@ async function runTests() {
 
   const ledgerSrc = fs.readFileSync(path.resolve(__dirname, "../components/LedgerFeed.tsx"), "utf8");
   assert(ledgerSrc.includes("Simulated activity"), "LedgerFeed must label simulated activity clearly");
+  assert(ledgerSrc.includes("h-[352px]") && ledgerSrc.includes("h-[44px]"), "LedgerFeed must lock 8x44px fixed height");
+  assert(ledgerSrc.includes("IntersectionObserver") && ledgerSrc.includes("visibilitychange"), "LedgerFeed must pause off-screen/hidden");
+  assert(!landingSrc.includes("hero-dot-grid") && !globalsCss.includes("hero-dot-grid"), "Hero dot-grid must be removed");
+  assert(!landingSrc.includes("border-l border-border/40"), "Vertical column hairlines must be removed");
+
+  const scanSrc = fs.readFileSync(path.resolve(__dirname, "../app/scan/page.tsx"), "utf8");
+  assert(scanSrc.includes('dynamic('), "/scan must lazy-load heavy editor/wallet components");
 
   const launchCtxSrc = fs.readFileSync(path.resolve(__dirname, "../components/LaunchContext.tsx"), "utf8");
+  assert(launchCtxSrc.includes("router.prefetch"), "LaunchProvider must prefetch /scan and sidebar routes");
   assert(!launchCtxSrc.includes("localStorage"), "Onboarding dismissal must stay in session memory, not localStorage");
 
   console.log("3. Testing formatting helpers & /report/sample...");

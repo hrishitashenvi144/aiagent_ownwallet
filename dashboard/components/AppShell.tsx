@@ -182,7 +182,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isLanding = pathname === "/";
   const prefersReduced = useReducedMotion();
-  const { triggerLaunch } = useLaunch();
+  const { triggerLaunch, prefetchScan } = useLaunch();
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [walletMenuOpen, setWalletMenuOpen] = useState(false);
@@ -295,6 +295,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
               <button
                 type="button"
+                onMouseEnter={prefetchScan}
+                onFocus={prefetchScan}
                 onClick={(e) => triggerLaunch(e.currentTarget, "/scan")}
                 className="rounded-lg bg-accent px-3.5 py-1.5 text-xs font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover focus:outline-none focus:ring-2 focus:ring-accent"
               >

@@ -1,17 +1,30 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 
+const PREFETCH_ROUTES = [
+  "/scan",
+  "/jobs",
+  "/reports",
+  "/owner",
+  "/ledger",
+  "/traces",
+  "/limits",
+  "/pause"
+];
+
 interface LaunchContextValue {
   triggerLaunch: (originEl?: HTMLElement | null, targetPath?: string) => void;
+  prefetchScan: () => void;
   onboardingDismissed: boolean;
   dismissOnboarding: () => void;
 }
 
 const LaunchContext = createContext<LaunchContextValue>({
   triggerLaunch: () => {},
+  prefetchScan: () => {},
   onboardingDismissed: false,
   dismissOnboarding: () => {}
 });
@@ -30,6 +43,17 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
   const [origin, setOrigin] = useState<{ x: string; y: string }>({ x: "50%", y: "50%" });
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
 
+  const prefetchScan = useCallback(() => {
+    router.prefetch("/scan");
+  }, [router]);
+
+  // Prefetch /scan and core sidebar routes once idle after initial mount
+  useEffect(() => {
+    PREFETCH_ROUTES.forEach((route) => {
+      router.prefetch(route);
+    });
+  }, [router]);
+
   const dismissOnboarding = useCallback(() => {
     setOnboardingDismissed(true);
   }, []);
@@ -47,27 +71,29 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
         setOrigin({ x: "50%", y: "50%" });
       }
 
+      // Start route navigation immediately in parallel with the wipe overlay (~380ms total)
+      router.push(targetPath);
       setPhase("wipe-in");
 
-      // Total ~600ms: 220ms wipe in -> 180ms wordmark + route push -> 200ms wipe out
       window.setTimeout(() => {
         setPhase("wordmark");
-        router.push(targetPath);
-      }, 220);
+      }, 130);
 
       window.setTimeout(() => {
         setPhase("wipe-out");
-      }, 420);
+      }, 240);
 
       window.setTimeout(() => {
         setPhase("idle");
-      }, 640);
+      }, 390);
     },
     [phase, router]
   );
 
   return (
-    <LaunchContext.Provider value={{ triggerLaunch, onboardingDismissed, dismissOnboarding }}>
+    <LaunchContext.Provider
+      value={{ triggerLaunch, prefetchScan, onboardingDismissed, dismissOnboarding }}
+    >
       {children}
       <AnimatePresence>
         {phase !== "idle" && (
@@ -75,7 +101,7 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
             key="launch-overlay"
             aria-hidden="true"
             style={{ transformOrigin: `${origin.x} ${origin.y}` }}
-            initial={prefersReduced ? { opacity: 0 } : { opacity: 0.9, scale: 0.06 }}
+            initial={prefersReduced ? { opacity: 0 } : { opacity: 0.92, scale: 0.08 }}
             animate={
               phase === "wipe-out"
                 ? { opacity: 0, scale: 1 }
@@ -83,19 +109,15 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
             }
             exit={{ opacity: 0 }}
             transition={{
-              duration: phase === "wipe-out" ? 0.2 : 0.22,
+              duration: phase === "wipe-out" ? 0.14 : 0.14,
               ease: [0.22, 1, 0.36, 1]
             }}
-            className="fixed inset-0 z-[100] flex items-center justify-center bg-background pointer-events-auto"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-background pointer-events-none"
           >
             <motion.div
-              initial={{ opacity: 0, y: prefersReduced ? 0 : 6 }}
-              animate={
-                phase === "wordmark"
-                  ? { opacity: 1, y: 0 }
-                  : { opacity: 0, y: prefersReduced ? 0 : -4 }
-              }
-              transition={{ duration: 0.16, ease: "easeOut" }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: phase === "wordmark" ? 1 : 0 }}
+              transition={{ duration: 0.1, ease: "easeOut" }}
               className="flex items-center gap-2.5 select-none"
             >
               <span className="h-2.5 w-2.5 rounded-sm bg-accent" />
