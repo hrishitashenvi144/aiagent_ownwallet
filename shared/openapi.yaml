@@ -272,12 +272,13 @@ paths:
           application/json:
             schema:
               type: object
-              required: [paused, signature]
+              required: [paused]
               properties:
                 paused:
                   type: boolean
                 signature:
                   type: string
+                  nullable: true
                   description: EIP-712 or ECDSA signature from contract owner
       responses:
         '200':
@@ -291,8 +292,51 @@ paths:
                     type: string
                   is_paused:
                     type: boolean
+                  tx_hash:
+                    type: string
+                    nullable: true
+                  onchain:
+                    type: boolean
         '403':
           description: Unauthorized owner signature
+
+  /owner/unpause:
+    post:
+      summary: Owner override to resume agent operations on-chain
+      operationId: unpauseAgent
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                paused:
+                  type: boolean
+                  default: false
+                signature:
+                  type: string
+                  nullable: true
+                  description: Optional owner signature when RPC is offline
+      responses:
+        '200':
+          description: Agent resumed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  is_paused:
+                    type: boolean
+                  tx_hash:
+                    type: string
+                    nullable: true
+                  onchain:
+                    type: boolean
+        '403':
+          description: Unauthorized or missing owner key
 
 components:
   schemas:
