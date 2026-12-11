@@ -1,7 +1,8 @@
 import React from "react";
+import { ScanDepth } from "@/lib/types";
 
 interface QuoteCardProps {
-  depth: string;
+  depth: ScanDepth;
   price: number;
   timeEstimate: string;
   description: string;
@@ -18,22 +19,24 @@ export default function QuoteCard({
   onSelect
 }: QuoteCardProps) {
   return (
-    <div
+    <button
+      type="button"
       onClick={onSelect}
-      className={`cursor-pointer rounded-xl border p-4 transition-all ${
+      aria-pressed={selected}
+      className={`w-full rounded-lg border p-4 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-[#2dd4bf] ${
         selected
-          ? "border-emerald-500 bg-emerald-500/10 shadow-lg shadow-emerald-500/5"
-          : "border-slate-800 bg-slate-900/50 hover:border-slate-700"
+          ? "border-[#2dd4bf] bg-surface"
+          : "border-border bg-surface hover:bg-surface-muted/50"
       }`}
     >
-      <div className="flex justify-between items-start mb-2">
-        <h4 className="font-semibold capitalize text-slate-100">{depth} Tier</h4>
-        <span className="text-emerald-400 font-bold text-lg">${price} USDC</span>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-sm font-semibold capitalize text-foreground">{depth}</span>
+        <span className="text-sm font-semibold tabular-nums text-foreground">
+          {price.toFixed(2)} USDC
+        </span>
       </div>
-      <p className="text-xs text-slate-400 mb-3">{description}</p>
-      <div className="text-[11px] text-slate-500">
-        Estimated Time: <span className="text-slate-300 font-medium">{timeEstimate}</span>
-      </div>
-    </div>
+      <p className="mt-1 text-xs text-muted">{description}</p>
+      <p className="mt-2 text-xs tabular-nums text-muted">Est. {timeEstimate}</p>
+    </button>
   );
 }

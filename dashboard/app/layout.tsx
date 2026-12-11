@@ -4,21 +4,21 @@ import { Providers } from "./providers";
 import Header from "@/components/Header";
 
 export const metadata: Metadata = {
-  title: "AuditAgent | Pre-Audit Smart Contract Security Triage",
-  description: "Autonomous AI smart contract security auditor micro-business on Base Sepolia.",
+  title: "AuditAgent — Smart Contract Triage",
+  description: "Pre-audit smart contract security triage on Base Sepolia."
 };
 
 export default function RootLayout({
-  children,
+  children
 }: Readonly<{
   children: React.ReactNode;
 }>) {
   return (
     <html lang="en">
-      <body className="bg-slate-950 text-slate-100 min-h-screen flex flex-col font-sans">
+      <body className="min-h-screen bg-background text-foreground flex flex-col">
         <Providers>
           <Header />
-          <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
+          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
             {children}
           </main>
         </Providers>
