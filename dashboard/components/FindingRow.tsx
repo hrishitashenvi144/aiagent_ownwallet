@@ -14,7 +14,7 @@ export function FindingRow({ finding }: { finding: Finding }) {
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((prev) => !prev)}
-        className="flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left transition-colors hover:bg-surface-muted/60 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#2dd4bf]"
+        className="flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left transition-colors hover:bg-surface-muted focus:outline-none focus:ring-2 focus:ring-inset focus:ring-accent"
       >
         <div className="flex min-w-0 items-center gap-3">
           {expanded ? (
@@ -35,7 +35,7 @@ export function FindingRow({ finding }: { finding: Finding }) {
       </button>
 
       {expanded && (
-        <div className="space-y-4 border-t border-border bg-surface-muted/30 px-4 py-4 sm:px-11">
+        <div className="space-y-4 border-t border-border bg-surface-muted/40 px-4 py-4 sm:px-11">
           <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
             <div>
               <span className="block text-muted">Location</span>
@@ -70,7 +70,7 @@ export function FindingRow({ finding }: { finding: Finding }) {
           {finding.evidence && (
             <div>
               <span className="block text-xs text-muted">Evidence</span>
-              <pre className="mt-1 overflow-x-auto rounded-lg border border-border bg-surface p-3 font-mono text-xs text-foreground">
+              <pre className="mt-1 overflow-x-auto rounded-lg border border-border bg-background p-3 font-mono text-xs text-foreground">
                 {finding.evidence}
               </pre>
             </div>

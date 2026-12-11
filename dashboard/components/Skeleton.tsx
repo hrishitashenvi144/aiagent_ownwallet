@@ -5,7 +5,7 @@ export function Skeleton({ className = "h-4 w-full" }: { className?: string }) {
   return (
     <div
       aria-hidden="true"
-      className={`animate-pulse rounded bg-surface-muted ${className}`}
+      className={`skeleton-shimmer rounded-lg border border-border/50 ${className}`}
     />
   );
 }
@@ -31,7 +31,7 @@ export function EmptyState({
         {actionHref ? (
           <Link
             href={actionHref}
-            className="inline-flex items-center rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 dark:text-zinc-950"
+            className="inline-flex items-center rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover focus:outline-none focus:ring-2 focus:ring-accent"
           >
             {actionLabel}
           </Link>
@@ -39,7 +39,7 @@ export function EmptyState({
           <button
             type="button"
             onClick={onAction}
-            className="inline-flex items-center rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 dark:text-zinc-950"
+            className="inline-flex items-center rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover focus:outline-none focus:ring-2 focus:ring-accent"
           >
             {actionLabel}
           </button>
@@ -59,14 +59,14 @@ export function ErrorBanner({
   return (
     <div
       role="alert"
-      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400"
     >
       <span>{message}</span>
       {onRetry && (
         <button
           type="button"
           onClick={onRetry}
-          className="rounded border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-800 hover:bg-red-100 dark:border-red-800 dark:bg-transparent dark:text-red-200"
+          className="rounded-lg border border-red-500/40 bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-border-hover focus:outline-none focus:ring-2 focus:ring-accent"
         >
           Retry
         </button>
@@ -77,8 +77,8 @@ export function ErrorBanner({
 
 export function MockFallbackNotice() {
   return (
-    <div className="rounded-lg border border-border bg-surface-muted px-3 py-2 text-xs text-muted">
-      Agent API offline. Showing simulated local data so you can inspect the full flow.
+    <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-muted">
+      Agent API offline. Showing simulated local data so you can test the full workflow.
     </div>
   );
 }

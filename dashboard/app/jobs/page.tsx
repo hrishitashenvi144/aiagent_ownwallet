@@ -36,12 +36,12 @@ export default function JobsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">Jobs</h1>
-          <p className="mt-1 text-sm text-muted">Recent contract scans and triage reports.</p>
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">Jobs</h1>
+          <p className="mt-1 text-sm text-muted">Completed contract scans and triage reports.</p>
         </div>
         <Link
-          href="/"
-          className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90 dark:text-zinc-950"
+          href="/scan"
+          className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover focus:outline-none focus:ring-2 focus:ring-accent"
         >
           New scan
         </Link>
@@ -61,12 +61,12 @@ export default function JobsPage() {
           title="No scans yet"
           description="Submit a Solidity contract to run your first security triage."
           actionLabel="Start a new scan"
-          actionHref="/"
+          actionHref="/scan"
         />
       ) : (
         <div className="overflow-x-auto rounded-lg border border-border bg-surface">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-border bg-surface-muted/50 text-xs font-medium text-muted">
+            <thead className="border-b border-border bg-surface-muted text-xs font-medium text-muted">
               <tr>
                 <th className="px-4 py-3">Job ID</th>
                 <th className="px-4 py-3">Tier</th>
@@ -100,7 +100,7 @@ export default function JobsPage() {
                   </td>
                   <td className="px-4 py-3 text-right">
                     <Link
-                      href={`/jobs/${encodeURIComponent(job.job_id)}`}
+                      href={`/report/${encodeURIComponent(job.job_id)}`}
                       className="text-xs font-medium text-accent hover:underline"
                     >
                       View report

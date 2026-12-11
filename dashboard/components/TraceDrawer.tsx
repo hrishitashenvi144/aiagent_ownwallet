@@ -38,7 +38,7 @@ export function TraceDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex justify-end bg-black/30"
+      className="fixed inset-0 z-40 flex justify-end bg-black/50"
       role="dialog"
       aria-modal="true"
       aria-label={`Trace details for job ${job.job_id}`}
@@ -63,13 +63,13 @@ export function TraceDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close trace drawer"
-            className="rounded-lg border border-border p-1.5 text-muted hover:text-foreground focus:outline-none focus:ring-2 focus:ring-[#2dd4bf]"
+            className="rounded-lg border border-border p-1.5 text-muted hover:border-border-hover hover:text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-3 border-b border-border bg-surface-muted/40 px-5 py-3 text-xs">
+        <div className="grid grid-cols-3 gap-3 border-b border-border bg-surface-muted px-5 py-3 text-xs">
           <div>
             <span className="block text-muted">Price</span>
             <span className="mt-0.5 block font-medium tabular-nums text-foreground">
@@ -104,7 +104,7 @@ export function TraceDrawer({
               title="No trace steps recorded"
               description="This scan does not have recorded agent steps yet."
               actionLabel="View report"
-              actionHref={`/jobs/${encodeURIComponent(job.job_id)}`}
+              actionHref={`/report/${encodeURIComponent(job.job_id)}`}
             />
           ) : (
             <ol className="relative space-y-5 border-l border-border pl-5">
@@ -114,10 +114,10 @@ export function TraceDrawer({
                     aria-hidden="true"
                     className={`absolute -left-[25px] top-1 h-2.5 w-2.5 rounded-full border border-surface ${
                       step.state === "VERIFY" || step.state === "COMPLETE"
-                        ? "bg-[#2dd4bf]"
+                        ? "bg-accent"
                         : step.state === "TERMINATE_LIMIT_EXCEEDED"
                         ? "bg-red-500"
-                        : "bg-zinc-400 dark:bg-zinc-500"
+                        : "bg-muted"
                     }`}
                   />
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -151,7 +151,7 @@ export function TraceDrawer({
         <div className="flex items-center justify-between border-t border-border px-5 py-3">
           <span className="text-xs text-muted">{formatRelativeTime(job.created_at)}</span>
           <Link
-            href={`/jobs/${encodeURIComponent(job.job_id)}`}
+            href={`/report/${encodeURIComponent(job.job_id)}`}
             className="text-xs font-medium text-accent hover:underline"
           >
             Open full report

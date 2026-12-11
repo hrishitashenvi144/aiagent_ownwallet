@@ -37,9 +37,9 @@ export function CopyableAddress({ value, truncate = true, className = "" }: Copy
         type="button"
         onClick={handleCopy}
         aria-label={`Copy ${value}`}
-        className="inline-flex h-5 w-5 items-center justify-center rounded border border-transparent text-muted hover:border-border hover:text-foreground focus:outline-none focus:ring-2 focus:ring-[#2dd4bf]"
+        className="inline-flex h-5 w-5 items-center justify-center rounded border border-transparent text-muted hover:border-border hover:text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
       >
-        {copied ? <Check className="h-3 w-3 text-accent" /> : <Copy className="h-3 w-3" />}
+        {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
       </button>
     </span>
   );

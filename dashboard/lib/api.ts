@@ -1,3 +1,4 @@
+import { SAMPLE_REPORT } from "./sampleData";
 import {
   mockCreateJob,
   mockGetJob,
@@ -151,6 +152,9 @@ export async function fetchJob(jobId: string): Promise<ApiResult<JobRecord>> {
 }
 
 export async function fetchReport(jobId: string): Promise<ApiResult<Report>> {
+  if (jobId === "sample") {
+    return { data: SAMPLE_REPORT, isMock: false };
+  }
   if (USE_MOCK_ONLY) {
     const rep = mockGetReport(jobId);
     if (!rep) throw new ApiHttpError(404, "Report not found.");

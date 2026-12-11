@@ -1,14 +1,13 @@
 import React from "react";
-import { CheckCircle2 } from "lucide-react";
 import { Severity } from "@/lib/types";
 
 const SEVERITY_STYLES: Record<Severity, string> = {
   Critical:
-    "border-red-200 bg-red-50 text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300",
+    "border-red-500/30 bg-red-500/10 text-red-400",
   High:
-    "border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-900/60 dark:bg-orange-950/40 dark:text-orange-300",
+    "border-amber-500/30 bg-amber-500/10 text-amber-400",
   Medium:
-    "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300",
+    "border-zinc-500/30 bg-zinc-500/10 text-foreground",
   Low:
     "border-border bg-surface-muted text-muted",
   Informational:
@@ -34,8 +33,8 @@ export function VerifiedBadge({ verified }: { verified: boolean }) {
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded border border-[#99f6e4] bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-fg dark:border-[#115e59]">
-      <CheckCircle2 className="h-3 w-3" />
+    <span className="inline-flex items-center gap-1.5 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-400">
+      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
       Verified by exploit test
     </span>
   );

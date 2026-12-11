@@ -1,580 +1,373 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
-import { Check, Upload } from "lucide-react";
-import { useAccount, useConnect, useWriteContract } from "wagmi";
-import QuoteCard from "@/components/QuoteCard";
-import { CopyableAddress } from "@/components/CopyButton";
-import { ErrorBanner, MockFallbackNotice, Skeleton } from "@/components/Skeleton";
-import {
-  fetchJob,
-  fetchJobTrace,
-  initiateX402Payment,
-  requestQuote,
-  submitPaidJob
-} from "@/lib/api";
-import { formatRawUsdc, formatRelativeTime } from "@/lib/format";
-import { DEFAULT_USDC_ADDRESS, ERC20_TRANSFER_ABI } from "@/lib/wagmi";
-import { JobRecord, PaymentRequiredPayload, QuoteResponse, ScanDepth } from "@/lib/types";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { motion, useReducedMotion } from "framer-motion";
+import { ArchitectureDiagram } from "@/components/ArchitectureDiagram";
+import { useLaunch } from "@/components/LaunchContext";
+import { SeverityBadge, VerifiedBadge } from "@/components/SeverityBadge";
+import { TREASURY_VAULT_SAMPLE } from "@/lib/sampleData";
 
-const SAMPLE_SOLIDITY = `// SPDX-License-Identifier: MIT
-pragma solidity ^0.8.20;
-
-contract TreasuryVault {
-    mapping(address => uint256) public balances;
-
-    function deposit() external payable {
-        balances[msg.sender] += msg.value;
-    }
-
-    function withdraw() external {
-        uint256 balance = balances[msg.sender];
-        require(balance > 0, "Empty balance");
-        (bool ok, ) = msg.sender.call{value: balance}("");
-        require(ok, "Transfer failed");
-        balances[msg.sender] = 0;
-    }
-}`;
-
-const FLOW_STEPS = [
-  { num: 1, label: "Contract" },
-  { num: 2, label: "Tier & quote" },
-  { num: 3, label: "Pay & run" }
+const HOW_IT_WORKS = [
+  {
+    step: "01",
+    title: "Paste Solidity",
+    detail: "Paste contract source or upload a .sol file in the workspace."
+  },
+  {
+    step: "02",
+    title: "Quote and pay",
+    detail: "Review the USDC price and pay on Base Sepolia using HTTP 402."
+  },
+  {
+    step: "03",
+    title: "Sandboxed loop",
+    detail: "Agent plans tools inside its budget cap and verifies critical findings."
+  },
+  {
+    step: "04",
+    title: "Ranked report",
+    detail: "Inspect severity counts, locations, suggested fixes, and exploit proofs."
+  }
 ];
 
-type TimelineStage = "Paid" | "Analyzing" | "Reviewing" | "Done";
+const SAFETY_RULES = [
+  {
+    rule: "Per-tx cap",
+    description: "Maximum USDC leaving the wallet in a single execute() call.",
+    value: "5 USDC"
+  },
+  {
+    rule: "Daily cap",
+    description: "Rolling 24-hour spending limit across all session-key transactions.",
+    value: "25 USDC"
+  },
+  {
+    rule: "Reserve floor",
+    description: "Minimum USDC balance session keys can never spend below.",
+    value: "50 USDC"
+  },
+  {
+    rule: "Vendor allowlist",
+    description: "Session keys can only call contracts explicitly approved by the owner.",
+    value: "USDC, Escrow"
+  },
+  {
+    rule: "Expiring session keys",
+    description: "Agent signing key works only inside its active validity window.",
+    value: "7 days"
+  },
+  {
+    rule: "Owner pause",
+    description: "Emergency kill-switch that freezes all execute() calls immediately.",
+    value: "Owner only"
+  }
+];
 
-const TIMELINE_STAGES: TimelineStage[] = ["Paid", "Analyzing", "Reviewing", "Done"];
+const FAQ_ITEMS = [
+  {
+    q: "Why does the agent have a blockchain wallet?",
+    a: "It demonstrates an autonomous service with enforced on-chain budgets. The agent collects testnet USDC payments, locks bounties in Escrow for peer reviews, and cannot overspend its contract limits."
+  },
+  {
+    q: "Is this a replacement for a manual security audit?",
+    a: "No. AuditAgent is strictly for pre-audit triage before you schedule a manual review. Automated checks catch common patterns, not protocol-wide business logic flaws."
+  },
+  {
+    q: "How much does a scan cost?",
+    a: "Baseline quotes are 10 USDC for Quick, 15 USDC for Standard, and 30 USDC for Deep on testnet, adjusted for contract size and historical tool cost."
+  },
+  {
+    q: "Is my code kept private?",
+    a: "Submitted code is stored locally in the agent SQLite database for that job and wrapped as untrusted data in prompts. The full Docker sandbox isolation runner for Slither/Aderyn is currently planned."
+  },
+  {
+    q: "What is Base Sepolia testnet?",
+    a: "Base Sepolia is a test network that mirrors Base without real money. Testnet USDC has zero financial value and is used only for testing and coursework."
+  }
+];
 
-export default function NewScanPage() {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const { address, isConnected } = useAccount();
-  const { connect, connectors, isPending: isConnecting } = useConnect();
-  const { writeContractAsync, isPending: isPayingOnChain } = useWriteContract();
+export default function LandingPage() {
+  const { triggerLaunch } = useLaunch();
+  const prefersReduced = useReducedMotion();
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [sourceCode, setSourceCode] = useState(SAMPLE_SOLIDITY);
-  const [fileName, setFileName] = useState<string | null>(null);
-  const [depth, setDepth] = useState<ScanDepth>("standard");
+  const sampleLines = TREASURY_VAULT_SAMPLE.split("\n");
 
-  const [quote, setQuote] = useState<QuoteResponse | null>(null);
-  const [quoteLoading, setQuoteLoading] = useState(false);
-  const [isMock, setIsMock] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const [paymentInfo, setPaymentInfo] = useState<PaymentRequiredPayload | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
-  const [activeJob, setActiveJob] = useState<JobRecord | null>(null);
-  const [stageIndex, setStageIndex] = useState<number>(0);
-
-  const loadQuote = async (selectedDepth: ScanDepth) => {
-    setError(null);
-    setQuoteLoading(true);
-    try {
-      const res = await requestQuote(sourceCode, selectedDepth);
-      setQuote(res.data);
-      setIsMock(res.isMock);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load quote.");
-    } finally {
-      setQuoteLoading(false);
-    }
-  };
-
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.name.endsWith(".sol")) {
-      setError("Please select a .sol Solidity file.");
-      return;
-    }
-    const text = await file.text();
-    setSourceCode(text);
-    setFileName(file.name);
-    setError(null);
-  };
-
-  const handleContinueToQuote = async () => {
-    if (!sourceCode.trim()) {
-      setError("Paste Solidity code or upload a .sol file to continue.");
-      return;
-    }
-    setStep(2);
-    await loadQuote(depth);
-  };
-
-  const handleSelectDepth = async (nextDepth: ScanDepth) => {
-    setDepth(nextDepth);
-    await loadQuote(nextDepth);
-  };
-
-  const handleContinueToPay = async () => {
-    setError(null);
-    const customerAddr = address || "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
-    try {
-      const res = await initiateX402Payment({
-        customer_address: customerAddr,
-        contract_source: sourceCode,
-        scan_depth: depth
-      });
-      setPaymentInfo(res.data);
-      setIsMock(res.isMock);
-      setStep(3);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to prepare payment.");
-    }
-  };
-
-  const startJobWithTx = async (txHash: string, customerAddr: string) => {
-    setSubmitting(true);
-    setError(null);
-    try {
-      const res = await submitPaidJob({
-        customer_address: customerAddr,
-        contract_source: sourceCode,
-        scan_depth: depth,
-        tx_hash: txHash
-      });
-      setIsMock(res.isMock);
-      setActiveJob(res.data);
-      setStageIndex(res.data.status === "delivered" ? 3 : 0);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to submit paid job.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handlePayWithWallet = async () => {
-    setError(null);
-    if (!isConnected || !address) {
-      const connector = connectors[0];
-      if (!connector) {
-        setError("No browser wallet detected. Connect MetaMask or use test proof mode below.");
-        return;
-      }
-      connect({ connector });
-      return;
-    }
-    if (!quote) {
-      setError("Quote expired or missing. Refresh quote first.");
-      return;
-    }
-
-    const tokenAddr = (paymentInfo?.payment_token || DEFAULT_USDC_ADDRESS) as `0x${string}`;
-    const recipientAddr = (paymentInfo?.payment_address || quote.payment_recipient) as `0x${string}`;
-    const amountRaw = BigInt(paymentInfo?.required_amount_raw || quote.price_raw);
-
-    try {
-      const txHash = await writeContractAsync({
-        abi: ERC20_TRANSFER_ABI,
-        address: tokenAddr,
-        functionName: "transfer",
-        args: [recipientAddr, amountRaw]
-      });
-      await startJobWithTx(txHash, address);
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message.split("\n")[0]
-          : "USDC transfer was cancelled or failed."
-      );
-    }
-  };
-
-  const handleSimulatedPayment = async () => {
-    const randomHex = Array.from({ length: 64 }, () =>
-      Math.floor(Math.random() * 16).toString(16)
-    ).join("");
-    const customerAddr = address || "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
-    await startJobWithTx(`0x${randomHex}`, customerAddr);
-  };
-
-  // Poll job status & trace until terminal state
-  useEffect(() => {
-    if (!activeJob) return;
-    if (activeJob.status === "delivered" || activeJob.status === "failed") {
-      setStageIndex(3);
-      return;
-    }
-
-    const timer = setInterval(async () => {
-      try {
-        const jobRes = await fetchJob(activeJob.job_id);
-        setActiveJob(jobRes.data);
-
-        if (jobRes.data.status === "delivered") {
-          setStageIndex(3);
-          return;
-        }
-        if (jobRes.data.status === "analyzing") {
-          try {
-            const traceRes = await fetchJobTrace(activeJob.job_id);
-            const hasVerifyOrEscrow = traceRes.data.some(
-              (t) => t.state === "VERIFY" || t.tool_call === "subagent_escrow_hire"
-            );
-            setStageIndex(hasVerifyOrEscrow ? 2 : 1);
-          } catch {
-            setStageIndex(1);
-          }
-        }
-      } catch {
-        // Keep polling on transient drops
-      }
-    }, 1000);
-
-    return () => clearInterval(timer);
-  }, [activeJob]);
-
-  const resetFlow = () => {
-    setActiveJob(null);
-    setPaymentInfo(null);
-    setStageIndex(0);
-    setStep(1);
-    setError(null);
-  };
+  const sectionMotion = (delay = 0) => ({
+    initial: prefersReduced ? { opacity: 0 } : { opacity: 0, y: 12 },
+    whileInView: { opacity: 1, y: 0 },
+    viewport: { once: true, amount: 0.15 },
+    transition: { duration: 0.4, delay, ease: [0.22, 1, 0.36, 1] as const }
+  });
 
   return (
-    <div className="max-w-3xl space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">New security scan</h1>
-        <p className="mt-1 text-sm text-muted">
-          Submit a Solidity contract for automated pre-audit triage on Base Sepolia.
-        </p>
-      </div>
+    <div className="space-y-24 pb-16">
+      {/* 1. Centered Hero */}
+      <section className="relative overflow-hidden pt-10 pb-4 sm:pt-14">
+        <div className="hero-dot-grid pointer-events-none absolute inset-0 -z-10" aria-hidden="true" />
 
-      {isMock && <MockFallbackNotice />}
+        <div className="mx-auto max-w-2xl text-center">
+          <motion.h1
+            initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+            className="text-3xl font-semibold tracking-tight text-foreground sm:text-4xl"
+          >
+            Security triage for smart contracts, run by an autonomous agent.
+          </motion.h1>
 
-      {/* 3-step progress indicator */}
-      <nav aria-label="Scan steps" className="flex items-center gap-2 border-b border-border pb-4">
-        {FLOW_STEPS.map((item, idx) => {
-          const done = activeJob ? true : step > item.num;
-          const current = !activeJob && step === item.num;
-          return (
-            <React.Fragment key={item.num}>
-              <button
-                type="button"
-                disabled={Boolean(activeJob) || item.num > step}
-                onClick={() => {
-                  if (!activeJob && item.num < step) setStep(item.num as 1 | 2 | 3);
-                }}
-                className={`inline-flex items-center gap-2 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
-                  current
-                    ? "bg-surface-muted text-foreground"
-                    : done
-                    ? "text-foreground hover:bg-surface-muted/60"
-                    : "text-muted"
-                }`}
-              >
-                <span
-                  className={`inline-flex h-5 w-5 items-center justify-center rounded-full border text-xs tabular-nums ${
-                    done
-                      ? "border-[#2dd4bf] bg-[#2dd4bf] text-zinc-950"
-                      : current
-                      ? "border-[#2dd4bf] text-foreground"
-                      : "border-border text-muted"
-                  }`}
-                >
-                  {done ? <Check className="h-3 w-3" /> : item.num}
-                </span>
-                <span>{item.label}</span>
-              </button>
-              {idx < FLOW_STEPS.length - 1 && (
-                <span className="h-px w-6 bg-border" aria-hidden="true" />
-              )}
-            </React.Fragment>
-          );
-        })}
-      </nav>
+          <motion.p
+            initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.42, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+            className="mt-4 text-base text-muted"
+          >
+            Paste Solidity, pay in testnet USDC, get a ranked report. The agent has its own
+            wallet, enforced spending limits, and keeps its own books.
+          </motion.p>
 
-      {error && <ErrorBanner message={error} />}
+          <motion.div
+            initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.42, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
+            className="mt-7 flex flex-wrap items-center justify-center gap-3"
+          >
+            <button
+              type="button"
+              onClick={(e) => triggerLaunch(e.currentTarget, "/scan")}
+              className="rounded-lg bg-accent px-5 py-2.5 text-sm font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              Let&apos;s go
+            </button>
+            <Link
+              href="/report/sample"
+              className="rounded-lg border border-border bg-surface px-5 py-2.5 text-sm font-medium text-foreground transition-colors hover:border-border-hover focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              View sample report
+            </Link>
+          </motion.div>
 
-      {/* Active Job Polling Timeline */}
-      {activeJob ? (
-        <section className="rounded-lg border border-border bg-surface p-6 space-y-6">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <p className="text-xs font-medium text-muted">Scan status</p>
-              <h2 className="mt-1 text-lg font-semibold text-foreground">
-                {activeJob.status === "delivered"
-                  ? "Scan complete"
-                  : activeJob.status === "failed"
-                  ? "Scan stopped early"
-                  : "Scan in progress"}
-              </h2>
-              <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-muted">
-                <CopyableAddress value={activeJob.job_id} />
-                <span className="capitalize">{activeJob.scan_depth} tier</span>
-                <span className="tabular-nums">{formatRawUsdc(activeJob.quote_amount)} USDC</span>
-                <span>{formatRelativeTime(activeJob.created_at)}</span>
+          <motion.p
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.4, delay: 0.18 }}
+            className="mt-4 text-xs text-muted"
+          >
+            Testnet only. Pre-audit triage, not a certified audit.
+          </motion.p>
+        </div>
+
+        {/* 2. Product Preview: Code window + Report card */}
+        <motion.div
+          initial={prefersReduced ? { opacity: 0 } : { opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.48, delay: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          className="mt-12 grid grid-cols-1 gap-4 lg:grid-cols-12"
+        >
+          {/* Left: TreasuryVault code window */}
+          <div className="overflow-hidden rounded-lg border border-border bg-surface lg:col-span-7">
+            <div className="flex items-center justify-between border-b border-border px-4 py-2.5 text-xs">
+              <span className="font-mono text-foreground">TreasuryVault.sol</span>
+              <span className="text-muted">Example input</span>
+            </div>
+            <div className="overflow-x-auto p-4 font-mono text-xs leading-6">
+              {sampleLines.map((line, i) => (
+                <div key={i} className="flex gap-4">
+                  <span className="w-5 shrink-0 select-none text-right tabular-nums text-muted">
+                    {i + 1}
+                  </span>
+                  <span className="whitespace-pre text-foreground">{line || " "}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Right: Sample finding preview */}
+          <div className="flex flex-col justify-between rounded-lg border border-border bg-surface p-5 lg:col-span-5">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
+                <span className="text-xs font-medium text-muted">Example report output</span>
+                <span className="font-mono text-xs tabular-nums text-foreground">Risk 69/100</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <SeverityBadge severity="Critical" />
+                <VerifiedBadge verified={true} />
+              </div>
+
+              <div>
+                <h2 className="text-base font-semibold text-foreground">
+                  Reentrancy in withdraw()
+                </h2>
+                <p className="mt-1 font-mono text-xs text-muted">
+                  TreasuryVault.sol · lines 11–19
+                </p>
+              </div>
+
+              <p className="text-sm text-muted">
+                ETH is transferred before resetting <span className="font-mono text-foreground">balances[msg.sender]</span>, allowing recursive withdrawals.
+              </p>
+
+              <div className="rounded-lg border border-border bg-background p-3">
+                <p className="text-xs font-medium text-muted">Suggested fix</p>
+                <p className="mt-1 text-xs text-foreground">
+                  Update balances[msg.sender] = 0 before the external call and add ReentrancyGuard.
+                </p>
               </div>
             </div>
 
-            {activeJob.status === "delivered" && (
-              <Link
-                href={`/jobs/${encodeURIComponent(activeJob.job_id)}`}
-                className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90 dark:text-zinc-950"
-              >
-                View report
+            <div className="mt-5 flex items-center justify-between border-t border-border pt-3 text-xs text-muted">
+              <span className="font-mono">test/PoCReentrancy.t.sol</span>
+              <Link href="/report/sample" className="font-medium text-accent hover:underline">
+                Open sample report
               </Link>
-            )}
-          </div>
-
-          <ol className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {TIMELINE_STAGES.map((label, idx) => {
-              const reached = idx <= stageIndex;
-              const isCurrent = idx === stageIndex && activeJob.status !== "delivered";
-              return (
-                <li
-                  key={label}
-                  className={`rounded-lg border p-3 ${
-                    reached ? "border-[#2dd4bf] bg-surface" : "border-border bg-surface-muted/40"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-foreground">{label}</span>
-                    {reached && (
-                      <span
-                        className={`h-2 w-2 rounded-full bg-[#2dd4bf] ${
-                          isCurrent ? "animate-pulse" : ""
-                        }`}
-                      />
-                    )}
-                  </div>
-                  <p className="mt-1 text-xs text-muted">
-                    {idx < stageIndex || activeJob.status === "delivered"
-                      ? "Completed"
-                      : isCurrent
-                      ? "Running"
-                      : "Pending"}
-                  </p>
-                </li>
-              );
-            })}
-          </ol>
-
-          {activeJob.error_message && <ErrorBanner message={activeJob.error_message} />}
-
-          <div className="flex items-center justify-between border-t border-border pt-4 text-xs">
-            <CopyableAddress value={activeJob.tx_hash} />
-            <button
-              type="button"
-              onClick={resetFlow}
-              className="font-medium text-muted hover:text-foreground"
-            >
-              Start another scan
-            </button>
-          </div>
-        </section>
-      ) : step === 1 ? (
-        /* Step 1: Paste or upload Solidity */
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor="solidity-source" className="text-sm font-medium text-foreground">
-              Solidity source code
-            </label>
-
-            <div className="flex items-center gap-3">
-              {fileName && <span className="font-mono text-xs text-muted">{fileName}</span>}
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".sol"
-                onChange={handleFileUpload}
-                className="sr-only"
-                aria-label="Upload Solidity file"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground hover:bg-surface-muted"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                Upload .sol file
-              </button>
             </div>
           </div>
+        </motion.div>
+      </section>
 
-          <textarea
-            id="solidity-source"
-            value={sourceCode}
-            onChange={(e) => setSourceCode(e.target.value)}
-            rows={14}
-            spellCheck={false}
-            placeholder="// Paste Solidity ^0.8.x source code here"
-            className="w-full rounded-lg border border-border bg-surface p-4 font-mono text-xs text-foreground placeholder:text-muted focus:border-[#2dd4bf] focus:outline-none"
+      {/* 3. How it works: 4 steps with scroll-drawn connecting line */}
+      <motion.section id="how-it-works" {...sectionMotion()} className="scroll-mt-20 space-y-6">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight text-foreground">How it works</h2>
+          <p className="mt-1 text-sm text-muted">
+            One deterministic loop from contract submission to verified report.
+          </p>
+        </div>
+
+        <div className="relative">
+          <motion.div
+            aria-hidden="true"
+            initial={prefersReduced ? { opacity: 0 } : { scaleX: 0 }}
+            whileInView={prefersReduced ? { opacity: 1 } : { scaleX: 1 }}
+            viewport={{ once: true, amount: 0.4 }}
+            transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+            style={{ transformOrigin: "left center" }}
+            className="hidden h-px w-full bg-border md:block md:translate-y-4"
           />
 
-          <div className="flex items-center justify-between">
-            <span className="text-xs tabular-nums text-muted">
-              {sourceCode.split("\n").filter((l) => l.trim()).length} lines
-            </span>
-            <button
-              type="button"
-              onClick={handleContinueToQuote}
-              className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90 dark:text-zinc-950"
-            >
-              Get quote
-            </button>
-          </div>
-        </section>
-      ) : step === 2 ? (
-        /* Step 2: Choose tier & review quote */
-        <section className="space-y-5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <QuoteCard
-              depth="quick"
-              price={10}
-              timeEstimate="45 sec"
-              description="Static detectors and fast sanity triage."
-              selected={depth === "quick"}
-              onSelect={() => handleSelectDepth("quick")}
-            />
-            <QuoteCard
-              depth="standard"
-              price={15}
-              timeEstimate="2 min"
-              description="Multi-detector scan plus exploit verification."
-              selected={depth === "standard"}
-              onSelect={() => handleSelectDepth("standard")}
-            />
-            <QuoteCard
-              depth="deep"
-              price={30}
-              timeEstimate="5 min"
-              description="Full scan, exploit PoC test, and second-opinion review."
-              selected={depth === "deep"}
-              onSelect={() => handleSelectDepth("deep")}
-            />
-          </div>
-
-          <div className="rounded-lg border border-border bg-surface p-5">
-            {quoteLoading ? (
-              <div className="space-y-3">
-                <Skeleton className="h-4 w-32" />
-                <Skeleton className="h-6 w-48" />
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+            {HOW_IT_WORKS.map((item) => (
+              <div
+                key={item.step}
+                className="relative rounded-lg border border-border bg-surface p-4 transition-colors hover:border-border-hover"
+              >
+                <span className="inline-block rounded border border-border bg-background px-2 py-0.5 font-mono text-xs font-medium text-accent">
+                  {item.step}
+                </span>
+                <h3 className="mt-3 text-sm font-semibold text-foreground">{item.title}</h3>
+                <p className="mt-1 text-xs leading-relaxed text-muted">{item.detail}</p>
               </div>
-            ) : quote ? (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <div>
-                  <span className="block text-xs text-muted">Quote</span>
-                  <span className="mt-1 block font-mono text-xs text-foreground">
-                    {quote.quote_id}
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-xs text-muted">Price</span>
-                  <span className="mt-1 block text-base font-semibold tabular-nums text-foreground">
-                    {quote.price_usdc.toFixed(2)} USDC
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-xs text-muted">Estimated time</span>
-                  <span className="mt-1 block text-sm font-medium tabular-nums text-foreground">
-                    ~{quote.estimated_time_seconds}s
-                  </span>
-                </div>
-              </div>
-            ) : null}
+            ))}
           </div>
+        </div>
+      </motion.section>
 
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setStep(1)}
-              className="rounded-lg border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-muted"
-            >
-              Back
-            </button>
-            <button
-              type="button"
-              onClick={handleContinueToPay}
-              disabled={quoteLoading || !quote}
-              className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50 dark:text-zinc-950"
-            >
-              Continue to payment
-            </button>
-          </div>
-        </section>
-      ) : (
-        /* Step 3: Pay USDC & submit */
-        <section className="space-y-5 rounded-lg border border-border bg-surface p-6">
-          <div>
-            <h2 className="text-base font-semibold text-foreground">Pay with testnet USDC</h2>
-            <p className="mt-1 text-sm text-muted">
-              Send Base Sepolia USDC to the agent wallet. Payment proof is verified on-chain before scanning starts.
-            </p>
-          </div>
+      {/* 4. Wallet safety: compact table */}
+      <motion.section id="security" {...sectionMotion()} className="scroll-mt-20 space-y-5">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight text-foreground">
+            Wallet safety limits
+          </h2>
+          <p className="mt-1 text-sm text-muted">
+            Enforced directly by AgentWallet on-chain, independent of the AI loop.
+          </p>
+        </div>
 
-          <dl className="grid grid-cols-1 gap-4 rounded-lg border border-border bg-surface-muted/40 p-4 text-xs sm:grid-cols-3">
-            <div>
-              <dt className="text-muted">Amount due</dt>
-              <dd className="mt-1 text-sm font-semibold tabular-nums text-foreground">
-                {(paymentInfo?.required_amount_usdc ?? quote?.price_usdc ?? 15).toFixed(2)} USDC
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted">Recipient wallet</dt>
-              <dd className="mt-1">
-                <CopyableAddress
-                  value={paymentInfo?.payment_address || quote?.payment_recipient}
-                />
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted">Connected wallet</dt>
-              <dd className="mt-1">
-                {isConnected && address ? (
-                  <CopyableAddress value={address} />
-                ) : (
-                  <span className="text-muted">Not connected</span>
-                )}
-              </dd>
-            </div>
-          </dl>
+        <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-border bg-surface-muted text-xs font-medium text-muted">
+              <tr>
+                <th className="px-4 py-3">Rule</th>
+                <th className="px-4 py-3">What it does</th>
+                <th className="px-4 py-3 text-right">Default value</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {SAFETY_RULES.map((row) => (
+                <tr key={row.rule}>
+                  <td className="px-4 py-3 font-medium text-foreground">{row.rule}</td>
+                  <td className="px-4 py-3 text-muted">{row.description}</td>
+                  <td className="px-4 py-3 text-right font-mono text-xs tabular-nums text-foreground">
+                    {row.value}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </motion.section>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => setStep(2)}
-              disabled={submitting || isPayingOnChain}
-              className="rounded-lg border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-surface-muted"
-            >
-              Back
-            </button>
+      {/* 5. Under the hood */}
+      <motion.section {...sectionMotion()} className="space-y-5">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight text-foreground">Under the hood</h2>
+          <p className="mt-1 text-sm text-muted">
+            How a single paid job flows across the client, backend agent, sandbox, and contracts.
+          </p>
+        </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {(!isConnected || isMock) && (
+        <ArchitectureDiagram />
+      </motion.section>
+
+      {/* 6. FAQ */}
+      <motion.section id="faq" {...sectionMotion()} className="scroll-mt-20 space-y-5">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight text-foreground">FAQ</h2>
+        </div>
+
+        <div className="overflow-hidden rounded-lg border border-border bg-surface">
+          {FAQ_ITEMS.map((item, idx) => {
+            const expanded = openFaq === idx;
+            return (
+              <div key={item.q} className="border-b border-border last:border-b-0">
                 <button
                   type="button"
-                  onClick={handleSimulatedPayment}
-                  disabled={submitting || isPayingOnChain}
-                  className="rounded-lg border border-border bg-surface px-3.5 py-2 text-sm font-medium text-foreground hover:bg-surface-muted disabled:opacity-50"
+                  aria-expanded={expanded}
+                  onClick={() => setOpenFaq(expanded ? null : idx)}
+                  className="flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left text-sm font-medium text-foreground hover:bg-surface-muted focus:outline-none focus:ring-2 focus:ring-inset focus:ring-accent"
                 >
-                  {submitting ? "Submitting…" : "Use mock test proof"}
+                  <span>{item.q}</span>
+                  {expanded ? (
+                    <ChevronDown className="h-4 w-4 shrink-0 text-muted" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
+                  )}
                 </button>
-              )}
+                {expanded && (
+                  <div className="border-t border-border bg-surface-muted/30 px-4 py-3 text-sm text-muted">
+                    {item.a}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </motion.section>
 
-              <button
-                type="button"
-                onClick={handlePayWithWallet}
-                disabled={submitting || isPayingOnChain || isConnecting}
-                className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50 dark:text-zinc-950"
-              >
-                {isPayingOnChain
-                  ? "Confirm in wallet…"
-                  : submitting
-                  ? "Verifying payment…"
-                  : isConnected
-                  ? "Pay USDC & start scan"
-                  : "Connect wallet"}
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
+      {/* 7. Final CTA */}
+      <motion.section
+        {...sectionMotion()}
+        className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-surface p-6"
+      >
+        <div>
+          <h2 className="text-base font-semibold text-foreground">
+            Run a pre-audit triage scan on Base Sepolia
+          </h2>
+          <p className="mt-1 text-sm text-muted">
+            Paste a Solidity contract or try the built-in TreasuryVault example.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={(e) => triggerLaunch(e.currentTarget, "/scan")}
+          className="rounded-lg bg-accent px-5 py-2.5 text-sm font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover focus:outline-none focus:ring-2 focus:ring-accent"
+        >
+          Let&apos;s go
+        </button>
+      </motion.section>
     </div>
   );
 }

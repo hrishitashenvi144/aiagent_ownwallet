@@ -23,10 +23,10 @@ export default function QuoteCard({
       type="button"
       onClick={onSelect}
       aria-pressed={selected}
-      className={`w-full rounded-lg border p-4 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-[#2dd4bf] ${
+      className={`w-full rounded-lg border p-4 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${
         selected
-          ? "border-[#2dd4bf] bg-surface"
-          : "border-border bg-surface hover:bg-surface-muted/50"
+          ? "border-accent bg-accent-soft"
+          : "border-border bg-surface hover:border-border-hover"
       }`}
     >
       <div className="flex items-baseline justify-between gap-2">
