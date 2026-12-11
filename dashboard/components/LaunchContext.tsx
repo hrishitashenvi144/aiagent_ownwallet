@@ -20,13 +20,17 @@ interface LaunchContextValue {
   prefetchScan: () => void;
   onboardingDismissed: boolean;
   dismissOnboarding: () => void;
+  sidebarOverride: boolean | null;
+  setSidebarOverride: (collapsed: boolean) => void;
 }
 
 const LaunchContext = createContext<LaunchContextValue>({
   triggerLaunch: () => {},
   prefetchScan: () => {},
   onboardingDismissed: false,
-  dismissOnboarding: () => {}
+  dismissOnboarding: () => {},
+  sidebarOverride: null,
+  setSidebarOverride: () => {}
 });
 
 export function useLaunch() {
@@ -42,6 +46,11 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [origin, setOrigin] = useState<{ x: string; y: string }>({ x: "50%", y: "50%" });
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  const [sidebarOverride, setSidebarOverrideState] = useState<boolean | null>(null);
+
+  const setSidebarOverride = useCallback((collapsed: boolean) => {
+    setSidebarOverrideState(collapsed);
+  }, []);
 
   const prefetchScan = useCallback(() => {
     router.prefetch("/scan");
@@ -92,7 +101,14 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <LaunchContext.Provider
-      value={{ triggerLaunch, prefetchScan, onboardingDismissed, dismissOnboarding }}
+      value={{
+        triggerLaunch,
+        prefetchScan,
+        onboardingDismissed,
+        dismissOnboarding,
+        sidebarOverride,
+        setSidebarOverride
+      }}
     >
       {children}
       <AnimatePresence>

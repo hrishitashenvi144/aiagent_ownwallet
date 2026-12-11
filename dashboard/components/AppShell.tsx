@@ -12,10 +12,13 @@ import {
   GitBranch,
   Layers,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   PauseCircle,
   PlusSquare,
   Shield,
   ShieldAlert,
+  Wallet,
   X
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
@@ -182,18 +185,44 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isLanding = pathname === "/";
   const prefersReduced = useReducedMotion();
-  const { triggerLaunch, prefetchScan } = useLaunch();
+  const { triggerLaunch, prefetchScan, sidebarOverride, setSidebarOverride } = useLaunch();
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [walletMenuOpen, setWalletMenuOpen] = useState(false);
   const [walletError, setWalletError] = useState<string | null>(null);
   const [agentLiveState, setAgentLiveState] = useState<"online" | "paused" | "offline">("offline");
+  const [isCompactViewport, setIsCompactViewport] = useState(false);
 
   const { address, isConnected } = useAccount();
   const chainId = useChainId();
   const { connect, connectors, isPending } = useConnect();
   const { disconnect } = useDisconnect();
   const { switchChain } = useSwitchChain();
+
+  // Default collapsed under 1100px, expanded on desktop >= 1100px
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 1099px)");
+    const syncViewport = () => setIsCompactViewport(mq.matches);
+    syncViewport();
+    mq.addEventListener("change", syncViewport);
+    return () => mq.removeEventListener("change", syncViewport);
+  }, []);
+
+  const collapsed = sidebarOverride !== null ? sidebarOverride : isCompactViewport;
+
+  // Global Ctrl+B / Cmd+B shortcut to toggle sidebar in the app shell
+  useEffect(() => {
+    if (isLanding) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setSidebarOverride(!collapsed);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isLanding, collapsed, setSidebarOverride]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -313,43 +342,66 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   // -------------------------------------------------------------------------
-  // 2. Persistent Left Sidebar App Shell (all app routes)
+  // 2. Persistent Collapsible Left Sidebar App Shell (all app routes)
   // -------------------------------------------------------------------------
   const pageMeta = getPageMeta(pathname);
+  const avatarInitials = address ? address.slice(2, 4).toUpperCase() : "0x";
 
-  const renderSidebarContent = (collapsedRail: boolean) => (
-    <div className="flex h-full flex-col justify-between bg-surface">
+  const renderSidebarContent = (isCollapsed: boolean, showToggle: boolean) => (
+    <div className="flex h-full flex-col justify-between bg-surface select-none">
       <div>
-        {/* Logo + Workspace switcher */}
-        <div className="border-b border-border p-3 min-[1100px]:p-4">
-          <Link
-            href="/"
-            className={`flex items-center gap-2 rounded text-sm font-semibold tracking-tight text-foreground focus:outline-none focus:ring-2 focus:ring-accent ${
-              collapsedRail ? "justify-center" : ""
+        {/* Top bar: Logo + Collapse toggle + Workspace switcher */}
+        <div className="border-b border-border p-3">
+          <div
+            className={`flex items-center ${
+              isCollapsed ? "flex-col gap-2" : "justify-between gap-2"
             }`}
           >
-            <span className="h-2.5 w-2.5 shrink-0 rounded-sm bg-accent" aria-hidden="true" />
-            <span className={collapsedRail ? "hidden" : "inline"}>AuditAgent</span>
-          </Link>
+            <Link
+              href="/"
+              title="AuditAgent home"
+              className="flex items-center gap-2 overflow-hidden rounded p-1 text-sm font-semibold tracking-tight text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              <span className="h-2.5 w-2.5 shrink-0 rounded-sm bg-accent" aria-hidden="true" />
+              {!isCollapsed && <span className="whitespace-nowrap">AuditAgent</span>}
+            </Link>
 
-          <button
-            type="button"
-            title="Agent 01 · Base Sepolia"
-            className={`mt-3 flex w-full items-center justify-between rounded-lg border border-border bg-background px-2.5 py-1.5 text-left text-xs font-medium text-foreground hover:border-border-hover ${
-              collapsedRail ? "hidden" : ""
-            }`}
-          >
-            <span className="truncate font-mono">Agent 01 · Base Sepolia</span>
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
-          </button>
+            {showToggle && (
+              <button
+                type="button"
+                onClick={() => setSidebarOverride(!isCollapsed)}
+                aria-expanded={!isCollapsed}
+                aria-label={isCollapsed ? "Expand sidebar (Ctrl+B)" : "Collapse sidebar (Ctrl+B)"}
+                title={isCollapsed ? "Expand sidebar (Ctrl+B)" : "Collapse sidebar (Ctrl+B)"}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-transparent text-muted transition-colors hover:border-border hover:bg-surface-muted hover:text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
+              >
+                {isCollapsed ? (
+                  <PanelLeftOpen className="h-4 w-4" />
+                ) : (
+                  <PanelLeftClose className="h-4 w-4" />
+                )}
+              </button>
+            )}
+          </div>
+
+          {!isCollapsed && (
+            <button
+              type="button"
+              title="Agent 01 · Base Sepolia"
+              className="mt-3 flex w-full items-center justify-between rounded-lg border border-border bg-background px-2.5 py-1.5 text-left text-xs font-medium text-foreground hover:border-border-hover focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              <span className="truncate font-mono">Agent 01 · Base Sepolia</span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
+            </button>
+          )}
         </div>
 
         {/* Navigation groups */}
-        <nav aria-label="App sidebar" className="space-y-5 p-2.5 min-[1100px]:p-3">
+        <nav aria-label="App sidebar" className="space-y-4 p-2.5">
           {SIDEBAR_GROUPS.map((group) => (
             <div key={group.title}>
-              {!collapsedRail && (
-                <p className="mb-1.5 px-2.5 font-mono text-[11px] font-medium uppercase tracking-wider text-muted">
+              {!isCollapsed && (
+                <p className="mb-1.5 whitespace-nowrap px-2.5 font-mono text-[11px] font-medium uppercase tracking-wider text-muted">
                   {group.title}
                 </p>
               )}
@@ -359,12 +411,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   const Icon = item.icon;
                   const active = item.match(pathname);
                   return (
-                    <li key={item.href} className="relative">
+                    <li key={item.href} className="group relative">
                       <Link
                         href={item.href}
-                        title={collapsedRail ? item.label : undefined}
+                        title={isCollapsed ? item.label : undefined}
                         className={`relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${
-                          collapsedRail ? "justify-center" : "justify-between"
+                          isCollapsed ? "justify-center" : "justify-between"
                         } ${
                           active
                             ? "bg-surface-muted text-foreground"
@@ -379,17 +431,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-accent"
                           />
                         )}
-                        <span className="flex items-center gap-2.5">
+                        <span className="flex items-center gap-2.5 overflow-hidden">
                           <Icon className="h-4 w-4 shrink-0" />
-                          {!collapsedRail && <span>{item.label}</span>}
+                          {!isCollapsed && (
+                            <span className="whitespace-nowrap">{item.label}</span>
+                          )}
                         </span>
 
-                        {!collapsedRail && item.badge && (
+                        {!isCollapsed && item.badge && (
                           <span className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted">
                             {item.badge}
                           </span>
                         )}
                       </Link>
+
+                      {/* Tooltip on hover/focus when collapsed */}
+                      {isCollapsed && (
+                        <span
+                          role="tooltip"
+                          className="pointer-events-none absolute left-full top-1/2 z-50 ml-2.5 -translate-y-1/2 whitespace-nowrap rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-medium text-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+                        >
+                          {item.label}
+                          {item.badge ? ` (${item.badge})` : ""}
+                        </span>
+                      )}
                     </li>
                   );
                 })}
@@ -399,38 +464,96 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
       </div>
 
-      {/* Bottom meta: network badge, status pill, docs, wallet */}
-      <div className="space-y-2 border-t border-border p-2.5 min-[1100px]:p-3">
-        {!collapsedRail && (
+      {/* Bottom meta: network badge, status pill (shrinks to dot), docs, wallet (shrinks to avatar/dot) */}
+      <div className="space-y-2 border-t border-border p-2.5">
+        {!isCollapsed && (
           <div className="flex items-center justify-between gap-2 px-1">
             <span className="font-mono text-[11px] text-muted">Base Sepolia</span>
-            <Link href="/#how-it-works" className="text-xs text-muted hover:text-foreground">
+            <Link
+              href="/#how-it-works"
+              className="text-xs text-muted hover:text-foreground focus:outline-none focus:ring-2 focus:ring-accent rounded"
+            >
               Docs
             </Link>
           </div>
         )}
 
-        <Link
-          href="/owner"
-          title={statusMeta.label}
-          className={`flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium hover:border-border-hover ${
-            collapsedRail ? "justify-center" : "justify-between"
-          }`}
-        >
-          <span className="flex items-center gap-2">
-            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusMeta.dot}`} />
-            {!collapsedRail && <span className={statusMeta.text}>{statusMeta.label}</span>}
-          </span>
-          {!collapsedRail && <span className="font-mono text-[10px] text-muted">status</span>}
-        </Link>
+        <div className={`group relative ${isCollapsed ? "flex justify-center" : ""}`}>
+          <Link
+            href="/owner"
+            title={isCollapsed ? statusMeta.label : undefined}
+            aria-label={statusMeta.label}
+            className={`flex items-center gap-2 rounded-lg border border-border bg-background text-xs font-medium hover:border-border-hover focus:outline-none focus:ring-2 focus:ring-accent ${
+              isCollapsed ? "h-9 w-9 justify-center p-0" : "w-full justify-between px-2.5 py-1.5"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <span className={`h-2 w-2 shrink-0 rounded-full ${statusMeta.dot}`} />
+              {!isCollapsed && <span className={statusMeta.text}>{statusMeta.label}</span>}
+            </span>
+            {!isCollapsed && <span className="font-mono text-[10px] text-muted">status</span>}
+          </Link>
 
-        {!collapsedRail && (
+          {isCollapsed && (
+            <span
+              role="tooltip"
+              className="pointer-events-none absolute left-full top-1/2 z-50 ml-2.5 -translate-y-1/2 whitespace-nowrap rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-medium text-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+            >
+              {statusMeta.label}
+            </span>
+          )}
+        </div>
+
+        {isCollapsed ? (
+          <div className="group relative flex justify-center">
+            {wrongNetwork ? (
+              <button
+                type="button"
+                onClick={() => switchChain({ chainId: baseSepolia.id })}
+                aria-label="Switch to Base Sepolia"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/10 font-mono text-xs text-amber-400 focus:outline-none focus:ring-2 focus:ring-accent"
+              >
+                !
+              </button>
+            ) : isConnected && address ? (
+              <button
+                type="button"
+                onClick={() => disconnect()}
+                aria-label={`Wallet ${truncateAddress(address)} — disconnect`}
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-background font-mono text-xs font-medium text-foreground hover:border-border-hover focus:outline-none focus:ring-2 focus:ring-accent"
+              >
+                {avatarInitials}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleConnect}
+                disabled={isPending}
+                aria-label="Connect wallet"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-background text-muted hover:border-border-hover hover:text-foreground disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-accent"
+              >
+                <Wallet className="h-4 w-4" />
+              </button>
+            )}
+
+            <span
+              role="tooltip"
+              className="pointer-events-none absolute left-full top-1/2 z-50 ml-2.5 -translate-y-1/2 whitespace-nowrap rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-medium text-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+            >
+              {wrongNetwork
+                ? "Switch to Base Sepolia"
+                : isConnected && address
+                ? `${truncateAddress(address)} (click to disconnect)`
+                : "Connect wallet"}
+            </span>
+          </div>
+        ) : (
           <div className="relative">
             {wrongNetwork ? (
               <button
                 type="button"
                 onClick={() => switchChain({ chainId: baseSepolia.id })}
-                className="w-full rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-400 hover:bg-amber-500/20"
+                className="w-full rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-400 hover:bg-amber-500/20 focus:outline-none focus:ring-2 focus:ring-accent"
               >
                 Switch to Base Sepolia
               </button>
@@ -439,7 +562,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={() => setWalletMenuOpen((v) => !v)}
-                  className="flex w-full items-center justify-between rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground hover:border-border-hover"
+                  className="flex w-full items-center justify-between rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground hover:border-border-hover focus:outline-none focus:ring-2 focus:ring-accent"
                 >
                   <span>{truncateAddress(address)}</span>
                   <ChevronDown className="h-3.5 w-3.5 text-muted" />
@@ -464,7 +587,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={handleConnect}
                 disabled={isPending}
-                className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:border-border-hover disabled:opacity-60"
+                className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:border-border-hover disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-accent"
               >
                 {isPending ? "Connecting…" : "Connect wallet"}
               </button>
@@ -478,11 +601,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen w-full bg-background text-foreground">
-      {/* Desktop & Tablet Sidebar (64px icon rail under 1100px, 240px at >=1100px, hidden on mobile) */}
-      <aside className="hidden md:block md:w-16 min-[1100px]:w-[240px] shrink-0 border-r border-border sticky top-0 h-screen">
-        <div className="h-full min-[1100px]:hidden">{renderSidebarContent(true)}</div>
-        <div className="hidden h-full min-[1100px]:block">{renderSidebarContent(false)}</div>
-      </aside>
+      {/* Desktop & Tablet Collapsible Sidebar (240px <-> 64px animated over 200ms) */}
+      <motion.aside
+        initial={false}
+        animate={{ width: collapsed ? 64 : 240 }}
+        transition={{
+          duration: prefersReduced ? 0 : 0.2,
+          ease: [0.22, 1, 0.36, 1]
+        }}
+        className="hidden md:block shrink-0 border-r border-border sticky top-0 h-screen z-30"
+      >
+        {renderSidebarContent(collapsed, true)}
+      </motion.aside>
 
       {/* Mobile Drawer */}
       {mobileOpen && (
@@ -501,16 +631,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => setMobileOpen(false)}
               aria-label="Close navigation"
-              className="absolute right-2.5 top-3 rounded p-1 text-muted hover:text-foreground"
+              className="absolute right-2.5 top-3 rounded p-1 text-muted hover:text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
             >
               <X className="h-4 w-4" />
             </button>
-            {renderSidebarContent(false)}
+            {renderSidebarContent(false, false)}
           </div>
         </div>
       )}
 
-      {/* Main Content Area (fills remaining width, zero centered max-width cap) */}
+      {/* Main Content Area (smoothly fills freed width with no layout jump) */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background px-5 py-3 lg:px-8">
           <div className="flex items-center gap-3">
@@ -518,7 +648,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation"
-              className="rounded-lg border border-border bg-surface p-1.5 text-muted hover:text-foreground md:hidden"
+              className="rounded-lg border border-border bg-surface p-1.5 text-muted hover:text-foreground md:hidden focus:outline-none focus:ring-2 focus:ring-accent"
             >
               <Menu className="h-4 w-4" />
             </button>

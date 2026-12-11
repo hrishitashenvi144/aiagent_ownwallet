@@ -102,7 +102,10 @@ async function runTests() {
   assert(!layoutSrc.includes("max-w-[1200px]"), "Root layout must not constrain pages to a narrow centered column");
 
   const shellSrc = fs.readFileSync(path.resolve(__dirname, "../components/AppShell.tsx"), "utf8");
-  assert(shellSrc.includes("240px"), "AppShell must define 240px left sidebar");
+  assert(shellSrc.includes("240") && shellSrc.includes("64"), "AppShell must define 240px expanded and 64px collapsed widths");
+  assert(shellSrc.includes("aria-expanded={!isCollapsed}"), "Sidebar toggle must include aria-expanded");
+  assert(shellSrc.includes('e.key.toLowerCase() === "b"'), "AppShell must support Ctrl+B shortcut");
+  assert(!shellSrc.includes("localStorage"), "Sidebar collapse state must stay in session memory, not localStorage");
   for (const route of ["/scan", "/jobs", "/reports", "/owner", "/ledger", "/traces", "/limits", "/security-tests", "/pause"]) {
     assert(shellSrc.includes(`"${route}"`), `Sidebar missing route ${route}`);
   }
