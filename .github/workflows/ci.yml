@@ -1,3 +1,4 @@
+
 name: AuditAgent CI Pipeline
 
 on:
@@ -12,10 +13,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+
       - name: Validate JSON Schemas
         run: |
           python -c "import json, glob; [json.load(open(f)) for f in glob.glob('shared/schemas/*.json') + glob.glob('shared/abis/*.json')]; print('All schemas & ABIs valid!')"
@@ -27,10 +30,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
         with:
           version: nightly
+
       - name: Run Forge Build & Tests
         run: |
           cd contracts
@@ -42,20 +47,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+
       - name: Install Dependencies
         run: |
           cd analysis
           python -m pip install --upgrade pip
           pip install -e .
           pip install pytest pytest-cov ruff
+
       - name: Lint Analysis Engine
         run: |
           cd analysis
           ruff check .
+
       - name: Run Analysis Tests
         run: |
           cd analysis
@@ -66,20 +75,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+
       - name: Install Dependencies
         run: |
           cd agent
           python -m pip install --upgrade pip
           pip install -e .
           pip install pytest pytest-asyncio httpx ruff
+
       - name: Lint Agent Core
         run: |
           cd agent
           ruff check .
+
       - name: Run Agent Core Tests
         run: |
           cd agent
@@ -90,14 +103,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+
       - name: Install Dependencies
         run: |
           cd dashboard
           npm ci --prefer-offline || npm install
+
       - name: Run Dashboard Tests
         run: |
           cd dashboard
@@ -108,14 +124,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ./agent
+          pip install pytest httpx
+
       - name: Run Security Test Cases
         run: |
           cd security-tests
-          python -m pip install pytest httpx
           pytest tests/ -v
 
   benchmark-eval:
@@ -123,14 +146,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+
       - name: Install Analysis Engine Dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -e ./analysis
+
+      - name: Build Analysis Sandbox Docker Image
+        run: |
+          docker build -t auditagent-analysis-sandbox:latest ./analysis
+
       - name: Run Benchmark Evaluation Regression Gate
         run: |
-          python benchmarks/runner.py --dataset benchmarks/datasets/sample_contracts --compare-baselines --assert-thresholds
+          python benchmarks/runner.py --dataset benchmarks/datasets/sample_contracts --depth standard --assert-thresholds
