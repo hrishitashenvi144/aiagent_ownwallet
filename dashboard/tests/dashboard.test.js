@@ -85,8 +85,11 @@ async function runTests() {
     "components/FindingRow.tsx",
     "components/TraceDrawer.tsx",
     "components/ConfirmDialog.tsx",
+    "next.config.js",
     "lib/types.ts",
     "lib/format.ts",
+    "lib/deployments.ts",
+    "lib/walletErrors.ts",
     "lib/sampleData.ts",
     "lib/mockData.ts",
     "lib/api.ts",
@@ -158,6 +161,36 @@ async function runTests() {
     fs.existsSync(path.resolve(__dirname, "../.env.example")),
     "Missing dashboard/.env.example"
   );
+
+  // Verify shared/deployments/base-sepolia.json loading & absence of private keys in dashboard
+  const nextCfg = require("../next.config.js");
+  assert(
+    nextCfg?.env?.NEXT_PUBLIC_BASE_SEPOLIA_DEPLOYMENT,
+    "next.config.js must inject NEXT_PUBLIC_BASE_SEPOLIA_DEPLOYMENT from shared/deployments/base-sepolia.json"
+  );
+  process.env.NEXT_PUBLIC_BASE_SEPOLIA_DEPLOYMENT = nextCfg.env.NEXT_PUBLIC_BASE_SEPOLIA_DEPLOYMENT;
+  const deployments = loadTsModule("lib/deployments.ts");
+  assert.strictEqual(deployments.BASE_SEPOLIA_DEPLOYMENT.chainId, 84532);
+  assert(deployments.getExplorerTxUrl("0xabc").startsWith("https://sepolia.basescan.org/tx/"));
+
+  const walletErrors = loadTsModule("lib/walletErrors.ts");
+  assert.strictEqual(walletErrors.formatWalletError("User rejected the request").kind, "rejected");
+  assert.strictEqual(walletErrors.formatWalletError("ERC20InsufficientBalance: transfer amount exceeds balance").kind, "insufficient_funds");
+  assert.strictEqual(walletErrors.formatWalletError("Chain mismatch detected").kind, "wrong_network");
+
+  for (const f of srcFiles) {
+    const content = fs.readFileSync(f, "utf8");
+    assert(!content.includes("PRIVATE_KEY") && !content.includes("SESSION_KEY") && !content.includes("MNEMONIC"), `Private key reference forbidden in dashboard: ${f}`);
+  }
+
+  const payStepSrc = fs.readFileSync(path.resolve(__dirname, "../components/ScanPaymentStep.tsx"), "utf8");
+  assert(payStepSrc.includes("Get test USDC") && payStepSrc.includes('functionName: "mint"'), "ScanPaymentStep must support MockUSDC mint");
+  assert(payStepSrc.includes('functionName: "transfer"') && payStepSrc.includes("waitForTransactionReceipt"), "ScanPaymentStep must execute and wait for ERC20 transfer receipt");
+  assert(payStepSrc.includes("Basescan"), "ScanPaymentStep must include Basescan tx link");
+
+  const pausePanelSrc = fs.readFileSync(path.resolve(__dirname, "../components/EmergencyPausePanel.tsx"), "utf8");
+  assert(pausePanelSrc.includes('functionName: "owner"') && pausePanelSrc.includes("Read-only view"), "EmergencyPausePanel must verify on-chain owner() and show read-only view for non-owners");
+  assert(pausePanelSrc.includes('functionName: fn'), "EmergencyPausePanel must sign pause/unpause in browser");
 
   console.log("3. Testing formatting helpers & /report/sample...");
   const format = loadTsModule("lib/format.ts");

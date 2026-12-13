@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { Check, Upload, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { useAccount } from "wagmi";
 import { CopyableAddress } from "@/components/CopyButton";
 import { useLaunch } from "@/components/LaunchContext";
 import QuoteCard from "@/components/QuoteCard";
@@ -55,6 +56,7 @@ export default function ScanPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prefersReduced = useReducedMotion();
   const { onboardingDismissed, dismissOnboarding } = useLaunch();
+  const { address: connectedAddress } = useAccount();
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [sourceCode, setSourceCode] = useState(TREASURY_VAULT_SAMPLE);
@@ -141,7 +143,7 @@ export default function ScanPage() {
 
   const handleContinueToPay = async () => {
     setError(null);
-    const customerAddr = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+    const customerAddr = connectedAddress || "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
     try {
       const res = await initiateX402Payment({
         customer_address: customerAddr,
@@ -156,7 +158,7 @@ export default function ScanPage() {
     }
   };
 
-  const startJobWithTx = async (txHash: string, customerAddr: string) => {
+  const startJobWithTx = async (txHash: string, customerAddr: string): Promise<boolean> => {
     setSubmitting(true);
     setError(null);
     try {
@@ -170,8 +172,10 @@ export default function ScanPage() {
       setActiveJob(res.data);
       setStageIndex(res.data.status === "delivered" ? 3 : 0);
       loadRecent();
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to submit paid job.");
+      return false;
     } finally {
       setSubmitting(false);
     }

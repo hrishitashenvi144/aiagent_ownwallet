@@ -63,8 +63,10 @@ def _pick_address(data: Dict[str, object], keys: List[str]) -> Optional[str]:
     for container in containers:
         for key in keys:
             val = container.get(key)
-            if isinstance(val, str) and val.strip():
-                return val.strip()
+            if isinstance(val, str):
+                cleaned = val.strip()
+                if cleaned and cleaned.lower() != DEFAULT_ZERO_ADDRESS:
+                    return cleaned
     return None
 
 

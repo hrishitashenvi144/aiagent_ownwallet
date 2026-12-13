@@ -97,9 +97,13 @@ export default function OwnerConsolePage() {
       {/* Emergency pause banner / control */}
       {!loading && (
         <EmergencyPausePanel
+          walletAddress={status?.wallet_address}
           isPaused={Boolean(status?.is_paused)}
+          isMock={isMock}
+          onRefresh={loadConsole}
           onPause={handlePause}
           onUnpause={handleUnpause}
+          onError={setError}
         />
       )}
 

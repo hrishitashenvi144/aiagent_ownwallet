@@ -1,0 +1,11 @@
+{
+  "network": "base-sepolia",
+  "chainId": 84532,
+  "explorerUrl": "https://sepolia.basescan.org",
+  "contracts": {
+    "MockUSDC": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    "AgentWallet": "0x0000000000000000000000000000000000000000",
+    "Escrow": "0x0000000000000000000000000000000000000000",
+    "ReputationRegistry": "0x0000000000000000000000000000000000000000"
+  }
+}

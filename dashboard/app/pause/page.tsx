@@ -73,9 +73,13 @@ export default function PausePage() {
           </div>
 
           <EmergencyPausePanel
+            walletAddress={status?.wallet_address}
             isPaused={Boolean(status?.is_paused)}
+            isMock={isMock}
+            onRefresh={loadStatus}
             onPause={handlePause}
             onUnpause={handleUnpause}
+            onError={setError}
           />
         </>
       )}
