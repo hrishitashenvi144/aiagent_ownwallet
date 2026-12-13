@@ -41,10 +41,10 @@ export function EmergencyPausePanel({
       {isPaused && (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning-border bg-warning-soft px-4 py-3"
         >
           <div>
-            <p className="text-sm font-semibold text-amber-400">Paused</p>
+            <p className="text-sm font-semibold text-warning">Paused</p>
             <p className="text-xs text-muted">
               Autonomous spending and new scan submissions are halted.
             </p>
@@ -53,7 +53,7 @@ export function EmergencyPausePanel({
             type="button"
             onClick={handleUnpauseClick}
             disabled={busy}
-            className="rounded-lg border border-amber-500/40 bg-surface px-3.5 py-1.5 text-xs font-medium text-foreground hover:border-border-hover disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-accent"
+            className="rounded-lg border border-warning-border bg-surface px-3.5 py-1.5 text-xs font-medium text-foreground hover:border-border-hover disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-accent"
           >
             {busy ? "Signing…" : "Unpause"}
           </button>
@@ -85,7 +85,7 @@ export function EmergencyPausePanel({
             type="button"
             onClick={() => setConfirmOpen(true)}
             disabled={busy}
-            className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm font-medium text-red-400 hover:bg-red-500/20 disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-accent"
+            className="rounded-lg border border-danger-border bg-danger-soft px-4 py-2 text-sm font-medium text-danger hover:opacity-90 disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-accent"
           >
             Emergency pause
           </button>

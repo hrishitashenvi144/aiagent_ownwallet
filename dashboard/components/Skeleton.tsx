@@ -59,14 +59,14 @@ export function ErrorBanner({
   return (
     <div
       role="alert"
-      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger-border bg-danger-soft px-4 py-3 text-sm text-danger"
     >
       <span>{message}</span>
       {onRetry && (
         <button
           type="button"
           onClick={onRetry}
-          className="rounded-lg border border-red-500/40 bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-border-hover focus:outline-none focus:ring-2 focus:ring-accent"
+          className="rounded-lg border border-danger-border bg-surface px-2.5 py-1 text-xs font-medium text-foreground hover:border-border-hover focus:outline-none focus:ring-2 focus:ring-accent"
         >
           Retry
         </button>

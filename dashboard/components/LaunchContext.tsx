@@ -15,6 +15,8 @@ const PREFETCH_ROUTES = [
   "/pause"
 ];
 
+export type ThemeMode = "dark" | "light";
+
 interface LaunchContextValue {
   triggerLaunch: (originEl?: HTMLElement | null, targetPath?: string) => void;
   prefetchScan: () => void;
@@ -22,6 +24,8 @@ interface LaunchContextValue {
   dismissOnboarding: () => void;
   sidebarOverride: boolean | null;
   setSidebarOverride: (collapsed: boolean) => void;
+  theme: ThemeMode;
+  toggleTheme: () => void;
 }
 
 const LaunchContext = createContext<LaunchContextValue>({
@@ -30,7 +34,9 @@ const LaunchContext = createContext<LaunchContextValue>({
   onboardingDismissed: false,
   dismissOnboarding: () => {},
   sidebarOverride: null,
-  setSidebarOverride: () => {}
+  setSidebarOverride: () => {},
+  theme: "dark",
+  toggleTheme: () => {}
 });
 
 export function useLaunch() {
@@ -47,6 +53,31 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
   const [origin, setOrigin] = useState<{ x: string; y: string }>({ x: "50%", y: "50%" });
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [sidebarOverride, setSidebarOverrideState] = useState<boolean | null>(null);
+  const [systemTheme, setSystemTheme] = useState<ThemeMode>("dark");
+  const [themeOverride, setThemeOverride] = useState<ThemeMode | null>(null);
+
+  const theme: ThemeMode = themeOverride ?? systemTheme;
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    const sync = () => setSystemTheme(mq.matches ? "light" : "dark");
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setThemeOverride((prev) => {
+      const current = prev ?? systemTheme;
+      return current === "dark" ? "light" : "dark";
+    });
+  }, [systemTheme]);
 
   const setSidebarOverride = useCallback((collapsed: boolean) => {
     setSidebarOverrideState(collapsed);
@@ -107,7 +138,9 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
         onboardingDismissed,
         dismissOnboarding,
         sidebarOverride,
-        setSidebarOverride
+        setSidebarOverride,
+        theme,
+        toggleTheme
       }}
     >
       {children}

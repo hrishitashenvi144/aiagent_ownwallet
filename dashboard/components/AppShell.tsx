@@ -27,6 +27,7 @@ import { baseSepolia } from "wagmi/chains";
 import { fetchAgentStatus } from "@/lib/api";
 import { truncateAddress } from "@/lib/format";
 import { useLaunch } from "./LaunchContext";
+import { ThemeToggle } from "./ThemeToggle";
 import Footer from "./Footer";
 
 interface NavItem {
@@ -269,10 +270,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const statusMeta =
     agentLiveState === "online"
-      ? { label: "Agent online", dot: "bg-emerald-500", text: "text-emerald-400" }
+      ? { label: "Agent online", dot: "bg-success", text: "text-success" }
       : agentLiveState === "paused"
-      ? { label: "Paused", dot: "bg-amber-500", text: "text-amber-400" }
-      : { label: "Offline", dot: "bg-zinc-500", text: "text-muted" };
+      ? { label: "Paused", dot: "bg-warning", text: "text-warning" }
+      : { label: "Offline", dot: "bg-muted", text: "text-muted" };
 
   // -------------------------------------------------------------------------
   // 1. Full-Width Landing Shell (route "/")
@@ -314,6 +315,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="flex items-center gap-2.5">
+              <ThemeToggle />
+
               <Link
                 href="/owner"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium transition-colors hover:border-border-hover"
@@ -511,7 +514,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => switchChain({ chainId: baseSepolia.id })}
                 aria-label="Switch to Base Sepolia"
-                className="flex h-9 w-9 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/10 font-mono text-xs text-amber-400 focus:outline-none focus:ring-2 focus:ring-accent"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-warning-border bg-warning-soft font-mono text-xs text-warning focus:outline-none focus:ring-2 focus:ring-accent"
               >
                 !
               </button>
@@ -553,7 +556,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => switchChain({ chainId: baseSepolia.id })}
-                className="w-full rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-400 hover:bg-amber-500/20 focus:outline-none focus:ring-2 focus:ring-accent"
+                className="w-full rounded-lg border border-warning-border bg-warning-soft px-2.5 py-1.5 text-xs font-medium text-warning hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-accent"
               >
                 Switch to Base Sepolia
               </button>
@@ -575,7 +578,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         disconnect();
                         setWalletMenuOpen(false);
                       }}
-                      className="w-full rounded px-2 py-1.5 text-left text-xs text-red-400 hover:bg-surface-muted"
+                      className="w-full rounded px-2 py-1.5 text-left text-xs text-danger hover:bg-surface-muted"
                     >
                       Disconnect wallet
                     </button>
@@ -617,7 +620,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile Drawer */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-50 flex md:hidden bg-black/60"
+          className="fixed inset-0 z-50 flex md:hidden bg-backdrop"
           role="dialog"
           aria-modal="true"
           aria-label="Navigation drawer"
@@ -666,8 +669,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               aria-label="Search jobs or addresses"
               placeholder="Filter jobs, tx… (soon)"
               readOnly
-              className="hidden w-52 rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-xs text-muted placeholder:text-muted/70 focus:outline-none sm:block"
+              className="hidden w-52 rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-xs text-muted placeholder:text-muted focus:outline-none sm:block"
             />
+
+            <ThemeToggle />
 
             {pageMeta.action && (
               <Link

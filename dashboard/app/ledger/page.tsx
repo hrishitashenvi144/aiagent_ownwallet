@@ -89,7 +89,7 @@ export default function LedgerPage() {
               <span className="text-lg font-semibold text-foreground">
                 <CountUp value={pnl?.total_profit_usd ?? 0} decimals={2} prefix="$" />
               </span>
-              <span className="font-mono text-xs tabular-nums text-emerald-400">
+              <span className="font-mono text-xs tabular-nums text-success">
                 {(pnl?.profit_margin_pct ?? 0).toFixed(1)}%
               </span>
             </div>
@@ -136,7 +136,7 @@ export default function LedgerPage() {
                       <CopyableAddress value={job.job_id} />
                     </td>
                     <td className="px-4 py-3 capitalize text-foreground">{job.scan_depth}</td>
-                    <td className="px-4 py-3 tabular-nums text-emerald-400">
+                    <td className="px-4 py-3 tabular-nums text-success">
                       +{job.revenue_usdc.toFixed(2)} USDC
                     </td>
                     <td className="px-4 py-3 tabular-nums text-muted">

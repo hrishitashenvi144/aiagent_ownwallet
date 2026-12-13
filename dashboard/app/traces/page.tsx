@@ -138,7 +138,7 @@ export default function TracesPage() {
                         step.state === "VERIFY" || step.state === "COMPLETE"
                           ? "bg-accent"
                           : step.state === "TERMINATE_LIMIT_EXCEEDED"
-                          ? "bg-red-500"
+                          ? "bg-danger"
                           : "bg-muted"
                       }`}
                     />

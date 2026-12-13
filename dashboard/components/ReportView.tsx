@@ -127,7 +127,7 @@ export function ReportView({ jobId }: { jobId: string }) {
             </div>
             <div className="rounded-lg border border-border bg-surface p-4">
               <span className="block text-xs text-muted">Verified</span>
-              <span className="mt-1 block text-lg font-semibold tabular-nums text-emerald-400">
+              <span className="mt-1 block text-lg font-semibold tabular-nums text-success">
                 {report.summary.total_verified ?? 0}
               </span>
             </div>

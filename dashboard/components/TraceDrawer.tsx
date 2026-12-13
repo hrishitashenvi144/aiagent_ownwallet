@@ -38,7 +38,7 @@ export function TraceDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex justify-end bg-black/50"
+      className="fixed inset-0 z-40 flex justify-end bg-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={`Trace details for job ${job.job_id}`}
@@ -116,7 +116,7 @@ export function TraceDrawer({
                       step.state === "VERIFY" || step.state === "COMPLETE"
                         ? "bg-accent"
                         : step.state === "TERMINATE_LIMIT_EXCEEDED"
-                        ? "bg-red-500"
+                        ? "bg-danger"
                         : "bg-muted"
                     }`}
                   />

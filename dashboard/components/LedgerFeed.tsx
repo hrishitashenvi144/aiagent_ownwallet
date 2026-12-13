@@ -53,9 +53,9 @@ const LedgerRow = React.memo(function LedgerRow({
 }) {
   const toneClass =
     row.tone === "positive"
-      ? "text-emerald-400"
+      ? "text-success"
       : row.tone === "negative"
-      ? "text-amber-400"
+      ? "text-warning"
       : "text-muted";
 
   return (
@@ -150,7 +150,7 @@ export function LedgerFeed() {
       {/* Terminal / Ledger window header */}
       <div className="flex items-center justify-between border-b border-border bg-surface-muted px-4 py-2.5">
         <div className="flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+          <span className="h-2 w-2 rounded-full bg-success" aria-hidden="true" />
           <span className="font-mono text-xs font-medium text-foreground">
             agent-ledger.log
           </span>

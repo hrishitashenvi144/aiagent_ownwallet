@@ -139,7 +139,7 @@ export default function OwnerConsolePage() {
               <span className="text-lg font-semibold text-foreground">
                 <CountUp value={pnl?.total_profit_usd ?? 0} decimals={2} prefix="$" />
               </span>
-              <span className="font-mono text-xs tabular-nums text-emerald-400">
+              <span className="font-mono text-xs tabular-nums text-success">
                 {(pnl?.profit_margin_pct ?? 0).toFixed(1)}%
               </span>
             </div>

@@ -71,6 +71,7 @@ async function runTests() {
     "components/ScanPaymentStep.tsx",
     "components/WalletLimitsPanel.tsx",
     "components/EmergencyPausePanel.tsx",
+    "components/ThemeToggle.tsx",
     "components/Footer.tsx",
     "components/LaunchContext.tsx",
     "components/ArchitectureDiagram.tsx",
@@ -113,6 +114,8 @@ async function runTests() {
   const globalsCss = fs.readFileSync(path.resolve(__dirname, "../app/globals.css"), "utf8");
   assert(globalsCss.includes("#0A0A0B"), "Missing dark background #0A0A0B");
   assert(globalsCss.includes("prefers-color-scheme: light"), "Missing light mode media query");
+  assert(globalsCss.includes('html[data-theme="light"]'), "Missing explicit light mode data-theme override");
+  assert(globalsCss.includes("--status-success") && globalsCss.includes("--status-warning") && globalsCss.includes("--status-danger"), "Missing semantic status color tokens for light/dark inversion");
   assert(globalsCss.includes("#6366F1"), "Missing indigo #6366F1 accent");
 
   const srcFiles = [
@@ -123,7 +126,9 @@ async function runTests() {
   for (const f of srcFiles) {
     const content = fs.readFileSync(f, "utf8");
     assert(!content.toLowerCase().includes("#2dd4bf"), `Found leftover teal color in ${f}`);
+    assert(!content.includes("text-emerald-400") && !content.includes("text-amber-400") && !content.includes("text-red-400"), `Found non-inverted -400 status color in ${f}`);
   }
+  assert(shellSrc.includes("<ThemeToggle"), "AppShell must render ThemeToggle");
 
   const landingSrc = fs.readFileSync(path.resolve(__dirname, "../app/page.tsx"), "utf8");
   assert(

@@ -362,7 +362,7 @@ export default function ScanPage() {
                         {reached && (
                           <span
                             className={`h-2 w-2 rounded-full ${
-                              isCurrent ? "bg-accent animate-pulse" : "bg-emerald-500"
+                              isCurrent ? "bg-accent animate-pulse" : "bg-success"
                             }`}
                           />
                         )}
