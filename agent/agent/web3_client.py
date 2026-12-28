@@ -14,7 +14,7 @@ from typing import Dict, Any, Optional, Tuple, Union
 from eth_account import Account
 from web3 import Web3
 from web3.contract import Contract
-from agent.config import DEFAULT_CHAIN_ID, DEFAULT_RPC_URL
+from agent.config import DEFAULT_CHAIN_ID, get_default_rpc_url
 
 # Standard ERC-20 Transfer event signature: Transfer(address indexed from, address indexed to, uint256 value)
 ERC20_TRANSFER_EVENT_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
@@ -30,7 +30,8 @@ class Web3Client:
         abi_dir: Optional[str] = None,
         chain_id: Optional[int] = None,
     ):
-        self.rpc_url = (rpc_url or os.getenv("RPC_URL", DEFAULT_RPC_URL)).strip() or DEFAULT_RPC_URL
+        default_rpc = get_default_rpc_url()
+        self.rpc_url = (rpc_url or os.getenv("RPC_URL", default_rpc)).strip() or default_rpc
         self.chain_id = chain_id if chain_id is not None else int(os.getenv("CHAIN_ID", str(DEFAULT_CHAIN_ID)))
         self.w3 = Web3(Web3.HTTPProvider(self.rpc_url, request_kwargs={"timeout": 5}))
 

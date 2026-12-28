@@ -1,3 +1,4 @@
+import { BASE_SEPOLIA_DEPLOYMENT, ZERO_ADDRESS } from "./deployments";
 import {
   AgentPnL,
   AgentStatus,
@@ -9,8 +10,11 @@ import {
   StepTrace
 } from "./types";
 
-const BASE_WALLET = "0x1234567890abcdef1234567890abcdef12345678";
-const BASE_USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+const BASE_WALLET =
+  BASE_SEPOLIA_DEPLOYMENT.agentWalletAddress !== ZERO_ADDRESS
+    ? BASE_SEPOLIA_DEPLOYMENT.agentWalletAddress
+    : "0x1234567890abcdef1234567890abcdef12345678";
+const BASE_USDC = BASE_SEPOLIA_DEPLOYMENT.usdcAddress;
 
 const now = Date.now();
 const minsAgo = (m: number) => new Date(now - m * 60_000).toISOString();

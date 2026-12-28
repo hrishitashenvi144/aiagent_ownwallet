@@ -171,7 +171,39 @@ async function runTests() {
   process.env.NEXT_PUBLIC_BASE_SEPOLIA_DEPLOYMENT = nextCfg.env.NEXT_PUBLIC_BASE_SEPOLIA_DEPLOYMENT;
   const deployments = loadTsModule("lib/deployments.ts");
   assert.strictEqual(deployments.BASE_SEPOLIA_DEPLOYMENT.chainId, 84532);
+  assert.strictEqual(deployments.BASE_SEPOLIA_DEPLOYMENT.rpcUrl, "https://sepolia.base.org");
+  assert.strictEqual(
+    deployments.BASE_SEPOLIA_DEPLOYMENT.usdcAddress,
+    "0x03b714eC1D140AfaED2aE0b013277291df9B2Ce2"
+  );
+  assert.strictEqual(
+    deployments.BASE_SEPOLIA_DEPLOYMENT.agentWalletAddress,
+    "0xb2d34137895e85A379FD1d3B155619D6a6cb790B"
+  );
+  assert.strictEqual(
+    deployments.BASE_SEPOLIA_DEPLOYMENT.escrowAddress,
+    "0x931FFaBbf61Eb28040C5C06EE12035dCF32FE710"
+  );
+  assert.strictEqual(
+    deployments.BASE_SEPOLIA_DEPLOYMENT.reputationRegistryAddress,
+    "0x38F99d21A1B285244deF78734a64e8E9ad7602CA"
+  );
+  assert.strictEqual(
+    deployments.BASE_SEPOLIA_DEPLOYMENT.ownerAddress,
+    "0x2b87aE6152cdCbcf6a7ee1C3884c91440c96bf7b"
+  );
+  assert.strictEqual(
+    deployments.BASE_SEPOLIA_DEPLOYMENT.sessionKeyAddress,
+    "0x416c07Dc6Cb2EcCe016B29664D129Ea5117EAa3C"
+  );
+  assert.strictEqual(deployments.BASE_SEPOLIA_DEPLOYMENT.deployBlock, "0x4929b68");
   assert(deployments.getExplorerTxUrl("0xabc").startsWith("https://sepolia.basescan.org/tx/"));
+
+  const sharedManifestRaw = fs.readFileSync(
+    path.resolve(__dirname, "../../shared/deployments/base-sepolia.json"),
+    "utf8"
+  );
+  assert(!sharedManifestRaw.toLowerCase().includes("private"), "shared/deployments/base-sepolia.json must not contain private keys");
 
   const walletErrors = loadTsModule("lib/walletErrors.ts");
   assert.strictEqual(walletErrors.formatWalletError("User rejected the request").kind, "rejected");

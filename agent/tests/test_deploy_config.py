@@ -110,8 +110,62 @@ def test_config_reads_env_vars_and_parses_allowed_origins(tmp_path, monkeypatch)
         "https://preview.vercel.app",
     ]
 
+    # Also verify AGENT_SESSION_KEY and DATABASE_PATH take precedence
+    monkeypatch.setenv("AGENT_SESSION_KEY", "0x" + "b" * 64)
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "primary.db"))
+    cfg2 = load_settings(deployments_path=tmp_path / "missing.json")
+    assert cfg2.session_key == "0x" + "b" * 64
+    assert cfg2.db_path == str(tmp_path / "primary.db")
+
     db = JobDatabase()
-    assert db.db_path == custom_db
+    assert db.db_path == str(tmp_path / "primary.db")
+
+
+def test_non_test_env_loads_real_base_sepolia_manifest_and_rpc(monkeypatch):
+    """When ENV != test, load_settings loads shared/deployments/base-sepolia.json and Base Sepolia RPC."""
+    for var in (
+        "RPC_URL",
+        "CHAIN_ID",
+        "AGENT_WALLET_ADDRESS",
+        "USDC_TOKEN_ADDRESS",
+        "USDC_ADDRESS",
+        "ESCROW_CONTRACT_ADDRESS",
+        "ESCROW_ADDRESS",
+        "REPUTATION_REGISTRY_ADDRESS",
+        "REPUTATION_ADDRESS",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    monkeypatch.setenv("ENV", "production")
+    cfg = load_settings()
+    assert cfg.rpc_url == "https://sepolia.base.org"
+    assert cfg.chain_id == 84532
+    assert cfg.usdc_token == "0x03b714eC1D140AfaED2aE0b013277291df9B2Ce2"
+    assert cfg.wallet_address == "0xb2d34137895e85A379FD1d3B155619D6a6cb790B"
+    assert cfg.escrow_address == "0x931FFaBbf61Eb28040C5C06EE12035dCF32FE710"
+    assert cfg.reputation_address == "0x38F99d21A1B285244deF78734a64e8E9ad7602CA"
+
+    # Env override still wins over default RPC
+    monkeypatch.setenv("RPC_URL", "https://custom-base-sepolia.example")
+    assert load_settings().rpc_url == "https://custom-base-sepolia.example"
+
+
+def test_test_env_skips_live_manifest_and_uses_local_rpc(monkeypatch):
+    """When ENV=test, load_settings avoids live Base Sepolia addresses and uses local Anvil RPC."""
+    for var in (
+        "RPC_URL",
+        "AGENT_WALLET_ADDRESS",
+        "USDC_TOKEN_ADDRESS",
+        "USDC_ADDRESS",
+        "ESCROW_CONTRACT_ADDRESS",
+        "REPUTATION_REGISTRY_ADDRESS",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    monkeypatch.setenv("ENV", "test")
+    cfg = load_settings()
+    assert cfg.rpc_url == "http://127.0.0.1:8545"
+    assert cfg.wallet_address != "0xb2d34137895e85A379FD1d3B155619D6a6cb790B"
 
 
 def test_config_falls_back_to_deployments_json_and_env_overrides(tmp_path, monkeypatch):

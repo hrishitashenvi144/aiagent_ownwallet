@@ -8,13 +8,14 @@ export const TARGET_CHAIN_ID: 84532 | 31337 =
 export const DEFAULT_USDC_ADDRESS = BASE_SEPOLIA_DEPLOYMENT.usdcAddress;
 export const DEFAULT_AGENT_WALLET_ADDRESS = BASE_SEPOLIA_DEPLOYMENT.agentWalletAddress;
 
-const BASE_SEPOLIA_RPC_URL = process.env.NEXT_PUBLIC_RPC_URL;
+const BASE_SEPOLIA_RPC_URL =
+  process.env.NEXT_PUBLIC_RPC_URL || BASE_SEPOLIA_DEPLOYMENT.rpcUrl || "https://sepolia.base.org";
 
 export const wagmiConfig = createConfig({
   chains: [baseSepolia, foundry],
   connectors: [injected()],
   transports: {
-    [baseSepolia.id]: BASE_SEPOLIA_RPC_URL ? http(BASE_SEPOLIA_RPC_URL) : http(),
+    [baseSepolia.id]: http(BASE_SEPOLIA_RPC_URL),
     [foundry.id]: http("http://127.0.0.1:8545")
   },
   ssr: true
