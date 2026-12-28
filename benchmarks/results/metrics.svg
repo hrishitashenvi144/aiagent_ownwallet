@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="330" viewBox="0 0 760 330">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="25" y="32" font-size="20" font-family="Arial" font-weight="bold" fill="#172554">Detection metrics</text>
+<line x1="180.0" y1="55" x2="180.0" y2="270" stroke="#d1d5db"/>
+<text x="180.0" y="292" text-anchor="middle" font-size="12" font-family="Arial" fill="#374151">0%</text>
+<line x1="311.2" y1="55" x2="311.2" y2="270" stroke="#d1d5db"/>
+<text x="311.2" y="292" text-anchor="middle" font-size="12" font-family="Arial" fill="#374151">25%</text>
+<line x1="442.5" y1="55" x2="442.5" y2="270" stroke="#d1d5db"/>
+<text x="442.5" y="292" text-anchor="middle" font-size="12" font-family="Arial" fill="#374151">50%</text>
+<line x1="573.8" y1="55" x2="573.8" y2="270" stroke="#d1d5db"/>
+<text x="573.8" y="292" text-anchor="middle" font-size="12" font-family="Arial" fill="#374151">75%</text>
+<line x1="705.0" y1="55" x2="705.0" y2="270" stroke="#d1d5db"/>
+<text x="705.0" y="292" text-anchor="middle" font-size="12" font-family="Arial" fill="#374151">100%</text>
+<text x="25" y="103" font-size="15" font-family="Arial" fill="#111827">Precision</text>
+<rect x="180" y="85" width="525" height="28" rx="4" fill="#e5e7eb"/>
+<rect x="180" y="85" width="525.0" height="28" rx="4" fill="#2563eb"/>
+<text x="713.0" y="104" font-size="13" font-family="Arial" fill="#111827">100.0%</text>
+<text x="25" y="171" font-size="15" font-family="Arial" fill="#111827">Recall</text>
+<rect x="180" y="153" width="525" height="28" rx="4" fill="#e5e7eb"/>
+<rect x="180" y="153" width="525.0" height="28" rx="4" fill="#2563eb"/>
+<text x="713.0" y="172" font-size="13" font-family="Arial" fill="#111827">100.0%</text>
+<text x="25" y="239" font-size="15" font-family="Arial" fill="#111827">F1 score</text>
+<rect x="180" y="221" width="525" height="28" rx="4" fill="#e5e7eb"/>
+<rect x="180" y="221" width="525.0" height="28" rx="4" fill="#2563eb"/>
+<text x="713.0" y="240" font-size="13" font-family="Arial" fill="#111827">100.0%</text>
+</svg>

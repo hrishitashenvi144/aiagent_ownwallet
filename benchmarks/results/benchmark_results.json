@@ -1,0 +1,52 @@
+{
+  "generated_at_utc": "2026-12-11T06:45:52.722383+00:00",
+  "execution_time_seconds": 5.106,
+  "average_seconds_per_contract": 1.702,
+  "benchmark": {
+    "contracts_evaluated": 3,
+    "detected_vulnerabilities": 2,
+    "ground_truth_total": 2,
+    "true_positives": 2,
+    "false_positives": 0,
+    "false_negatives": 0,
+    "precision_rate": 1.0,
+    "recall_rate": 1.0,
+    "f1_score": 1.0,
+    "contracts": [
+      "SafeVault.sol",
+      "SimpleReentrancy.sol",
+      "UncheckedCall.sol"
+    ],
+    "contract_results": [
+      {
+        "contract": "SafeVault.sol",
+        "expected_vulnerabilities": 0,
+        "detected_vulnerabilities": 0,
+        "false_positives": 0,
+        "missed_vulnerabilities": 0
+      },
+      {
+        "contract": "SimpleReentrancy.sol",
+        "expected_vulnerabilities": 1,
+        "detected_vulnerabilities": 1,
+        "false_positives": 0,
+        "missed_vulnerabilities": 0
+      },
+      {
+        "contract": "UncheckedCall.sol",
+        "expected_vulnerabilities": 1,
+        "detected_vulnerabilities": 1,
+        "false_positives": 0,
+        "missed_vulnerabilities": 0
+      }
+    ],
+    "evaluation_note": "Metrics are calculated from actual analyzer findings against the manually labelled sample contracts. This small dataset is an initial demonstration, not a comprehensive security benchmark."
+  },
+  "limitations": [
+    "This is a small, manually labelled demonstration dataset.",
+    "Results must not be generalized to unseen smart contracts.",
+    "False-positive reduction is not calculated because a separately measured raw-static baseline is not available.",
+    "This run does not constitute a live LLM evaluation.",
+    "Aderyn compatibility is tested with SARIF fixtures; Aderyn itself is not executed."
+  ]
+}

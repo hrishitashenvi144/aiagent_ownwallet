@@ -1,0 +1,21 @@
+﻿# Local Python environments
+.venv/
+**/.venv/
+
+# Python cache
+__pycache__/
+**/__pycache__/
+*.py[cod]
+
+# Testing and linting caches
+.pytest_cache/
+**/.pytest_cache/
+.ruff_cache/
+**/.ruff_cache/
+
+# Package metadata
+*.egg-info/
+
+# Secrets and local environment files
+.env
+.env.*

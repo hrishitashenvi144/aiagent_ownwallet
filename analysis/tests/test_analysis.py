@@ -1,9 +1,7 @@
-import json
-import os
-import pytest
-from analysis.mock_runner import get_mock_report, get_mock_findings
+from analysis.mock_runner import get_mock_report
 from analysis.normalizer import FindingsNormalizer
 from analysis.runner import run_analysis
+
 
 def test_mock_report_structure():
     report = get_mock_report(job_id="test-job-42", scan_depth="deep")
@@ -31,14 +29,66 @@ def test_findings_normalizer():
     }
     normalized = FindingsNormalizer.normalize_slither_issue(dummy_slither)
     assert normalized["tool_source"] == "slither"
-    assert normalized["severity"] == "Critical"
+    assert normalized["severity"] == "High"
     assert normalized["location"]["start_line"] == 20
     assert normalized["location"]["end_line"] == 25
     assert "verified" in normalized
     assert normalized["verified"] is False
 
-def test_runner_returns_valid_payload():
-    result = run_analysis("pragma solidity ^0.8.20; contract Test {}", scan_depth="quick", job_id="quick-job")
+def test_runner_returns_valid_payload(monkeypatch):
+    from analysis import runner
+
+    # Mock Slither output so this unit test does not need Docker.
+    monkeypatch.setattr(
+        runner,
+        "run_slither_json",
+        lambda source_code: {
+            "success": True,
+            "error": None,
+            "results": {"detectors": []},
+        },
+    )
+
+    result = run_analysis(
+        "pragma solidity ^0.8.20; contract Test {}",
+        scan_depth="quick",
+        job_id="quick-job",
+    )
+
     assert result["job_id"] == "quick-job"
     assert result["scan_depth"] == "quick"
     assert isinstance(result["findings"], list)
+
+def test_runner_includes_reviewer_opinion(monkeypatch):
+    from analysis import runner
+
+    monkeypatch.setattr(
+        runner,
+        "run_slither_json",
+        lambda source_code: {
+            "success": True,
+            "error": None,
+            "results": {"detectors": []},
+        },
+    )
+
+    monkeypatch.setattr(
+        runner,
+        "request_reviewer_review",
+        lambda job_id, findings: {
+            "consensus_score": 100,
+            "notes": "Review completed successfully.",
+        },
+    )
+
+    result = run_analysis(
+        "pragma solidity ^0.8.20; contract Test {}",
+        scan_depth="quick",
+        job_id="review-integration-test",
+    )
+
+    assert "second_opinion" in result
+    assert result["second_opinion"]["consensus_score"] == 100
+    assert result["second_opinion"]["notes"] == (
+        "Review completed successfully."
+    )

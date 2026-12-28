@@ -9,7 +9,11 @@ description = "Containerized static analysis and LLM triage engine for AuditAgen
 authors = [{ name = "Person 2 (Analysis)", email = "person2@auditagent.local" }]
 dependencies = [
     "pydantic>=2.0.0",
-    "httpx>=0.25.0"
+    "httpx>=0.25.0",
+    "jsonschema>=4.21.0",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "python-dotenv>=1.0.0"
 ]
 
 [project.optional-dependencies]
@@ -18,3 +22,7 @@ dev = [
     "pytest-cov>=4.1.0",
     "ruff>=0.1.0"
 ]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["analysis*", "reviewer_agent*"]
