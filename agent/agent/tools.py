@@ -5,6 +5,10 @@ for all tools callable by the autonomous agent core.
 """
 
 import os
+import shutil
+import subprocess
+import sys
+import tempfile
 import time
 import json
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
@@ -132,6 +136,10 @@ class ToolRegistry:
             raise ToolExecutionTimeoutError(
                 f"Tool '{name}' exceeded timeout of {tool.timeout_seconds}s."
             ) from exc
+        except ToolError:
+            raise
+        except TimeoutError as exc:
+            raise ToolExecutionTimeoutError(str(exc)) from exc
         except Exception as exc:
             raise ToolError(f"Execution failed inside tool '{name}': {str(exc)}") from exc
         finally:
@@ -222,8 +230,72 @@ def stub_analysis_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
         "contract_lines": len(contract_source.splitlines()) if contract_source else 50
     }
 
+def _ensure_analysis_on_path() -> None:
+    """Make sure monorepo analysis/ package is importable when not pip-installed."""
+    analysis_pkg_root = Path(__file__).resolve().parent.parent.parent / "analysis"
+    root_str = str(analysis_pkg_root)
+    if analysis_pkg_root.is_dir() and root_str not in sys.path:
+        sys.path.insert(0, root_str)
+
+
+def _find_forge_binary() -> str:
+    """Locate Foundry forge executable on PATH or under ~/.foundry/bin."""
+    which_forge = shutil.which("forge")
+    if which_forge:
+        return which_forge
+    home_forge = Path.home() / ".foundry" / "bin" / ("forge.exe" if os.name == "nt" else "forge")
+    if home_forge.exists():
+        return str(home_forge)
+    return "forge"
+
+
+def real_analysis_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Real containerized static analysis pipeline (Person 2's analysis/runner.py):
+    - Runs Slither inside isolated Docker (--network none, --read-only, CPU/memory limits)
+    - Normalizes findings against shared/schemas/finding.json
+    - Runs deterministic offline triage and validates report schema
+    Raises ToolError / ToolExecutionTimeoutError on failure (never fabricates findings).
+    """
+    _ensure_analysis_on_path()
+    try:
+        from analysis.runner import run_analysis
+    except ImportError as exc:
+        raise ToolError(f"Analysis package unavailable: {exc}") from exc
+
+    contract_source = arguments.get("contract_source", "")
+    scan_depth = arguments.get("scan_depth", "standard")
+    job_id = arguments.get("job_id", "agent-job")
+
+    try:
+        report = run_analysis(
+            source_code=contract_source,
+            scan_depth=scan_depth,
+            job_id=job_id,
+        )
+    except TimeoutError as exc:
+        raise ToolExecutionTimeoutError(f"Containerized Slither timed out: {exc}") from exc
+    except Exception as exc:
+        raise ToolError(f"Real analysis runner failed: {exc}") from exc
+
+    findings = report.get("findings", [])
+    return {
+        "analyzer": "slither_docker",
+        "findings_count": len(findings),
+        "findings": findings,
+        "contract_lines": len(contract_source.splitlines()) if contract_source else 0,
+    }
+
+
+def analysis_tool_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+    """Dispatch to stub in ENV=test and Person 2's real Docker/Slither runner otherwise."""
+    if os.getenv("ENV", "production").strip().lower() == "test":
+        return stub_analysis_handler(arguments)
+    return real_analysis_handler(arguments)
+
+
 def exploit_poc_runner_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
-    """Stub Foundry exploit PoC verifier matching docs/INTERFACES.md."""
+    """Stub Foundry exploit PoC verifier used strictly when ENV=test."""
     target = arguments.get("target", "candidate_finding")
     return {
         "target": target,
@@ -231,6 +303,92 @@ def exploit_poc_runner_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
         "poc_test": "test/PoCReentrancy.t.sol",
         "logs": "Simulated forge test --match-test testExploit: PASS"
     }
+
+
+def real_exploit_poc_runner_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Attempt deterministic Foundry PoC synthesis and execution via analysis/fuzz_synthesizer.py.
+    Never fabricates verified=True when no real Foundry exploit test ran and passed.
+    """
+    target = arguments.get("target", "candidate_finding")
+    contract_source = arguments.get("contract_source", "")
+    finding = arguments.get("finding")
+
+    if not contract_source or not isinstance(finding, dict):
+        return {
+            "target": target,
+            "verified": False,
+            "poc_test": "",
+            "logs": "PoC verification skipped: contract_source and candidate finding are required.",
+        }
+
+    _ensure_analysis_on_path()
+    try:
+        from analysis.fuzz_synthesizer import synthesize_poc
+    except ImportError as exc:
+        return {
+            "target": target,
+            "verified": False,
+            "poc_test": "",
+            "logs": f"PoC synthesizer unavailable: {exc}",
+        }
+
+    with tempfile.TemporaryDirectory(prefix="auditagent-poc-") as tmp_dir:
+        synth = synthesize_poc(
+            source_code=contract_source,
+            finding=finding,
+            output_dir=tmp_dir,
+        )
+        if not synth.get("generated"):
+            return {
+                "target": target,
+                "verified": False,
+                "poc_test": "",
+                "logs": str(synth.get("reason", "No deterministic PoC template matched.")),
+            }
+
+        forge_bin = _find_forge_binary()
+        try:
+            proc = subprocess.run(
+                [forge_bin, "test"],
+                cwd=tmp_dir,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=45,
+                check=False,
+            )
+        except FileNotFoundError:
+            return {
+                "target": target,
+                "verified": False,
+                "poc_test": synth.get("test_path", ""),
+                "logs": "Foundry forge binary not found to execute synthesized PoC test.",
+            }
+        except subprocess.TimeoutExpired:
+            return {
+                "target": target,
+                "verified": False,
+                "poc_test": synth.get("test_path", ""),
+                "logs": "Foundry PoC execution timed out.",
+            }
+
+        passed = proc.returncode == 0
+        combined_logs = (proc.stdout or proc.stderr or "").strip()[:1000]
+        return {
+            "target": target,
+            "verified": passed,
+            "poc_test": synth.get("test_path", "") if passed else "",
+            "logs": combined_logs or ("forge test passed" if passed else "forge test failed"),
+        }
+
+
+def exploit_poc_tool_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+    """Dispatch to stub in ENV=test and real PoC synthesizer/runner otherwise."""
+    if os.getenv("ENV", "production").strip().lower() == "test":
+        return exploit_poc_runner_handler(arguments)
+    return real_exploit_poc_runner_handler(arguments)
 
 def _is_configured_address(addr: Optional[str]) -> bool:
     return bool(addr) and addr != "0x0000000000000000000000000000000000000000"
@@ -495,17 +653,18 @@ def create_default_registry(
         "session_private_key": session_private_key,
     }
 
-    # 1. Stub Analysis Tool (matches Person 2's future drop-in interface)
+    # 1. Analysis Tool (real Docker/Slither runner by default; stub only when ENV=test)
     registry.register(ToolDefinition(
         name="stub_analysis",
-        description="Performs static analysis and vulnerability triage on Solidity source code.",
+        description="Performs containerized static analysis (Slither) and vulnerability triage on Solidity source code.",
         input_schema={
             "type": "object",
             "required": ["contract_source"],
             "properties": {
                 "contract_source": {"type": "string"},
                 "detectors": {"type": "array", "items": {"type": "string"}},
-                "scan_depth": {"type": "string", "enum": ["quick", "standard", "deep"]}
+                "scan_depth": {"type": "string", "enum": ["quick", "standard", "deep"]},
+                "job_id": {"type": "string"}
             }
         },
         output_schema={
@@ -518,9 +677,9 @@ def create_default_registry(
                 "contract_lines": {"type": "integer", "minimum": 0}
             }
         },
-        handler=stub_analysis_handler,
+        handler=analysis_tool_handler,
         cost_estimate=0.002,
-        timeout_seconds=60,
+        timeout_seconds=180,
         permission="read_only",
         sandbox_policy="docker_isolated_no_network"
     ))
@@ -664,13 +823,15 @@ def create_default_registry(
     # 4. Exploit PoC Verifier Tool (Verify-Before-Report)
     registry.register(ToolDefinition(
         name="exploit_poc_runner",
-        description="Executes synthesized Foundry exploit tests inside isolated sandbox to verify High/Critical findings.",
+        description="Synthesizes and executes Foundry exploit tests to verify High/Critical findings.",
         input_schema={
             "type": "object",
             "required": ["target"],
             "properties": {
                 "target": {"type": "string"},
-                "poc_source": {"type": "string"}
+                "poc_source": {"type": "string"},
+                "contract_source": {"type": "string"},
+                "finding": {"type": "object"}
             }
         },
         output_schema={
@@ -683,9 +844,9 @@ def create_default_registry(
                 "logs": {"type": "string"}
             }
         },
-        handler=exploit_poc_runner_handler,
+        handler=exploit_poc_tool_handler,
         cost_estimate=0.005,
-        timeout_seconds=45,
+        timeout_seconds=60,
         permission="read_only",
         sandbox_policy="docker_isolated_no_network"
     ))

@@ -18,3 +18,7 @@ uvicorn agent.main:app --host 0.0.0.0 --port 8000 --reload
 # Run tests
 pytest tests/ -v
 ```
+
+## Scanner Modes
+- `ENV=test`: uses deterministic stub findings (`stub_analysis_handler`) and simulated PoC verification for fast offline unit tests.
+- `ENV=production` (default): invokes `analysis.runner.run_analysis` inside an isolated `--network none` Docker container (`auditagent-analysis-sandbox:latest`), normalizes findings against `shared/schemas/finding.json`, runs deterministic offline triage, and runs Foundry PoC verification when a PoC template matches. Scanner errors or timeouts fail the job safely and record the error in `StepTrace`.

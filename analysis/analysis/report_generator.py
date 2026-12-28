@@ -1,6 +1,6 @@
 
 import re
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Any
 
 # Provisional scoring weights.
@@ -74,7 +74,7 @@ def generate_report(
 
     return {
         "job_id": job_id,
-        "timestamp": datetime.now(UTC).isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "scan_depth": scan_depth,
         "target_contract": contract_name,
         "summary": {

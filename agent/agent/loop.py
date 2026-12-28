@@ -9,12 +9,20 @@ Architecture:
 """
 
 import json
+import os
 import time
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, field
 
-from agent.tools import ToolRegistry, ToolError, ToolNotFoundError, ToolValidationError, create_default_registry
+from agent.tools import (
+    ToolRegistry,
+    ToolError,
+    ToolExecutionTimeoutError,
+    ToolNotFoundError,
+    ToolValidationError,
+    create_default_registry,
+)
 from agent.llm_client import (
     BaseLLMClient,
     FakeLLMClient,
@@ -316,6 +324,9 @@ class AgentLoop:
                 if "contract_source" in tool_def.input_schema.get("properties", {}):
                     if "contract_source" not in tool_input:
                         tool_input["contract_source"] = self.contract_source
+                if tool_name == "stub_analysis":
+                    tool_input.setdefault("scan_depth", self.config.scan_depth)
+                    tool_input.setdefault("job_id", self.job_id)
 
                 exec_result = self.tool_registry.call(name=tool_name, arguments=tool_input)
                 tool_output = exec_result["data"]
@@ -382,29 +393,58 @@ class AgentLoop:
                                 f"Guardrail breach: Verification spend (${self.total_cost_usd + verify_def.cost_estimate:.4f}) "
                                 f"would exceed budget ceiling (${self.budget_limit:.4f})."
                             )
-                        verify_res = self.tool_registry.call(
-                            "exploit_poc_runner",
-                            {"target": "candidate_reentrancy_finding"}
+                        candidate_finding = next(
+                            (f for f in self.findings if f.get("severity") in ("Critical", "High")),
+                            None,
                         )
+                        verify_args: Dict[str, Any] = {
+                            "target": candidate_finding.get("id", "candidate_reentrancy_finding")
+                            if candidate_finding
+                            else "candidate_reentrancy_finding",
+                            "contract_source": self.contract_source,
+                        }
+                        if candidate_finding is not None:
+                            verify_args["finding"] = candidate_finding
+
+                        verify_res = self.tool_registry.call("exploit_poc_runner", verify_args)
+                        verify_data = verify_res["data"]
+                        is_verified = bool(verify_data.get("verified"))
+
+                        # Sync PoC verification outcome onto High/Critical findings when running non-test
+                        if os.getenv("ENV", "production").strip().lower() != "test":
+                            for f in self.findings:
+                                if f.get("severity") in ("Critical", "High"):
+                                    if is_verified:
+                                        f["verified"] = True
+                                        if verify_data.get("poc_test"):
+                                            f["poc_path"] = verify_data["poc_test"]
+                                    elif not f.get("verified"):
+                                        f["verified"] = False
+                                        f["confidence"] = "Low"
+
                         verify_cost = verify_res["cost_usd"]
                         self.total_cost_usd += verify_cost
                         self.tool_executions.append({
                             "tool_name": "exploit_poc_runner",
                             "success": True,
                             "findings_count": 0,
-                            "verified_count": 1 if verify_res["data"].get("verified") else 0,
+                            "verified_count": 1 if is_verified else 0,
                             "cost_usd": verify_cost,
                             "latency_ms": verify_res["latency_ms"],
                         })
                         self._record_trace(
                             state="VERIFY",
                             tool_call="exploit_poc_runner",
-                            tool_input={"target": "candidate_reentrancy_finding", "model_tier": "strong"},
-                            tool_output=verify_res["data"],
+                            tool_input={"target": verify_args["target"], "model_tier": "strong"},
+                            tool_output=verify_data,
                             latency_ms=verify_res["latency_ms"],
                             cost_usd=verify_cost,
                             model_routed=strong_model_name,
-                            rationale="Candidate Critical/High finding observed. Routed strong model for Foundry exploit PoC verification."
+                            rationale=(
+                                "Candidate Critical/High finding verified by executed Foundry exploit PoC."
+                                if is_verified
+                                else "No executable PoC confirmed for Critical/High candidate; marked unverified (Low confidence)."
+                            ),
                         )
                     except ToolNotFoundError:
                         verify_cost = 0.005
@@ -448,13 +488,36 @@ class AgentLoop:
                 )
                 self.current_state = "REPLAN"
 
-            except (ToolValidationError, ToolError) as exc:
+            except (ToolValidationError, ToolExecutionTimeoutError, ToolError) as exc:
                 err_msg = str(exc)
+                self.tool_executions.append({
+                    "tool_name": tool_name,
+                    "success": False,
+                    "findings_count": 0,
+                    "verified_count": 0,
+                    "cost_usd": 0.0,
+                    "latency_ms": 0,
+                })
                 self._record_trace(
                     state="ACT",
                     tool_call=tool_name,
                     tool_input=tool_input,
-                    tool_output={"error": err_msg},
-                    rationale=f"Tool execution failure: {err_msg}"
+                    tool_output={"status": "failed", "error": err_msg},
+                    rationale=f"Tool execution failed safely: {err_msg}"
                 )
+                # Core scanner failure or any tool timeout must fail the job safely (never invent findings)
+                if tool_name == "stub_analysis" or isinstance(exc, ToolExecutionTimeoutError):
+                    self.current_state = "FAILED"
+                    return AgentLoopResult(
+                        status="failed",
+                        final_state="FAILED",
+                        findings=[],
+                        traces=self.traces,
+                        tool_executions=self.tool_executions,
+                        second_opinion_data=self.second_opinion_data,
+                        total_steps=self.step_counter,
+                        total_tokens=self.total_tokens,
+                        total_cost_usd=self.total_cost_usd,
+                        error_message=err_msg,
+                    )
                 self.current_state = "REPLAN"

@@ -136,3 +136,17 @@ auditagent/
 ├── benchmarks/                # Vulnerability detection benchmarks & datasets (Person 2)
 └── scripts/                   # Setup, local development, and linting helper scripts
 ```
+
+---
+
+## Implementation Status (Real vs Template vs Planned)
+
+| Component | Status | Notes |
+|---|---|---|
+| Slither static analysis (`analysis/runner.py`) | **REAL** | Executes `slither` inside isolated Docker (`--network none`, `--read-only`, `--cpus 2`, `--memory 2048m`); wired into `agent/agent/tools.py` when `ENV != "test"`. |
+| Findings normalizer & schema validation | **REAL** | Normalizes Slither JSON to `shared/schemas/finding.json` and validates reports against `shared/schemas/report.json`. |
+| Base Sepolia contracts & AgentWallet rails | **REAL** | `AgentWallet`, `Escrow`, `ReputationRegistry`, and `MockUSDC` deployed on Base Sepolia (`84532`) with real MetaMask payment, faucet mint, and browser owner pause. |
+| Foundry PoC test execution (`exploit_poc_runner`) | **REAL (for matching template)** | Runs `forge test` on synthesized PoC projects; sets `verified: true` only when `forge test` passes. |
+| LLM triage & PoC synthesis (`triage.py`, `fuzz_synthesizer.py`) | **TEMPLATE / DETERMINISTIC** | Uses offline deterministic `MockLLMClient` triage rules by default (`FakeLLMClient` when LLM keys omitted) and deterministic PoC template matching (`SimpleReentrancy`). |
+| Peer reviewer agent (`reviewer_agent/app.py`) | **TEMPLATE** | Local rule-based structural review service (`AUDITAGENT_REVIEWER_URL`); falls back cleanly if not running. |
+| Aderyn execution, Mythril, live LLM exploit generation | **PLANNED** | SARIF normalizer exists for historical Aderyn output (`aderyn_normalizer.py`); live LLM exploit synthesis, Aderyn CLI, and Mythril execution are not yet enabled. |
