@@ -2,16 +2,10 @@
 
 import React, { useState } from "react";
 import { ExternalLink } from "lucide-react";
-import {
-  useAccount,
-  useChainId,
-  useConnect,
-  useReadContract,
-  useSwitchChain,
-  useWriteContract
-} from "wagmi";
+import { useConnect, useReadContract, useWriteContract } from "wagmi";
 import { waitForTransactionReceipt } from "wagmi/actions";
 import { getExplorerTxUrl, isConfiguredAddress } from "@/lib/deployments";
+import { useWalletNetwork } from "@/lib/useWalletNetwork";
 import {
   AGENT_WALLET_ABI,
   DEFAULT_AGENT_WALLET_ADDRESS,
@@ -41,10 +35,17 @@ export function EmergencyPausePanel({
   onUnpause,
   onError
 }: EmergencyPausePanelProps) {
-  const { address, isConnected } = useAccount();
-  const chainId = useChainId();
+  const {
+    address,
+    isConnected,
+    realChainId,
+    chainLabel,
+    wrongNetwork,
+    isSwitchingChain: isSwitching,
+    ensureBaseSepolia,
+    readLiveChainId
+  } = useWalletNetwork();
   const { connectAsync, connectors, isPending: isConnecting } = useConnect();
-  const { switchChainAsync, isPending: isSwitching } = useSwitchChain();
   const { writeContractAsync } = useWriteContract();
 
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -94,8 +95,7 @@ export function EmergencyPausePanel({
     address!.toLowerCase() === ownerAddress!.toLowerCase();
 
   const canSignOnChain = !isMock && Boolean(resolvedWallet) && isOwner;
-  const wrongNetwork = isConnected && chainId !== TARGET_CHAIN_ID;
-  const controlsDisabled = busy || (!isMock && !canSignOnChain);
+  const controlsDisabled = busy || (!isMock && (wrongNetwork || !canSignOnChain));
 
   const runOwnerContractTx = async (fn: "pause" | "unpause") => {
     onError?.(null);
@@ -115,8 +115,9 @@ export function EmergencyPausePanel({
         return;
       }
 
-      if (chainId !== TARGET_CHAIN_ID) {
-        await switchChainAsync({ chainId: TARGET_CHAIN_ID });
+      const liveChain = (await readLiveChainId()) ?? realChainId;
+      if (liveChain !== TARGET_CHAIN_ID) {
+        await ensureBaseSepolia();
       }
 
       setTxStage("signing");
@@ -238,14 +239,12 @@ export function EmergencyPausePanel({
               <button
                 type="button"
                 onClick={() =>
-                  switchChainAsync({ chainId: TARGET_CHAIN_ID }).catch((err) =>
-                    onError?.(formatWalletError(err).message)
-                  )
+                  ensureBaseSepolia().catch((err) => onError?.(formatWalletError(err).message))
                 }
                 disabled={isSwitching}
                 className="rounded-lg border border-warning-border bg-warning-soft px-3.5 py-2 text-xs font-medium text-warning hover:opacity-90 disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-accent"
               >
-                {isSwitching ? "Switching…" : "Switch to Base Sepolia"}
+                {isSwitching ? "Switching…" : `Switch from ${chainLabel} to Base Sepolia`}
               </button>
             )}
 

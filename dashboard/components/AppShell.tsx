@@ -22,9 +22,10 @@ import {
   X
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
-import { useAccount, useChainId, useConnect, useDisconnect, useSwitchChain } from "wagmi";
+import { useConnect, useDisconnect } from "wagmi";
 import { fetchAgentStatus } from "@/lib/api";
 import { truncateAddress } from "@/lib/format";
+import { useWalletNetwork } from "@/lib/useWalletNetwork";
 import { TARGET_CHAIN_ID } from "@/lib/wagmi";
 import { formatWalletError } from "@/lib/walletErrors";
 import { useLaunch } from "./LaunchContext";
@@ -195,11 +196,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [agentLiveState, setAgentLiveState] = useState<"online" | "paused" | "offline">("offline");
   const [isCompactViewport, setIsCompactViewport] = useState(false);
 
-  const { address, isConnected } = useAccount();
-  const chainId = useChainId();
+  const {
+    address,
+    isConnected,
+    realChainId,
+    chainLabel,
+    wrongNetwork,
+    isSwitchingChain,
+    ensureBaseSepolia
+  } = useWalletNetwork();
   const { connect, connectors, isPending } = useConnect();
   const { disconnect } = useDisconnect();
-  const { switchChain, isPending: isSwitchingChain } = useSwitchChain();
   const lastPromptedChainRef = useRef<number | null>(null);
 
   // Default collapsed under 1100px, expanded on desktop >= 1100px
@@ -253,37 +260,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, [pathname]);
 
-  const wrongNetwork = isConnected && chainId !== TARGET_CHAIN_ID;
-
   // Auto-prompt once when connected on a non-Base Sepolia network
   useEffect(() => {
     if (!isConnected) {
       lastPromptedChainRef.current = null;
       return;
     }
-    if (!wrongNetwork) {
-      lastPromptedChainRef.current = null;
-      setWalletError(null);
+    if (!wrongNetwork || realChainId === undefined) {
+      if (!wrongNetwork) {
+        lastPromptedChainRef.current = null;
+        setWalletError(null);
+      }
       return;
     }
-    if (lastPromptedChainRef.current === chainId) return;
-    lastPromptedChainRef.current = chainId;
-    switchChain(
-      { chainId: TARGET_CHAIN_ID },
-      {
-        onError: (err) => setWalletError(formatWalletError(err).message)
-      }
-    );
-  }, [isConnected, wrongNetwork, chainId, switchChain]);
+    if (lastPromptedChainRef.current === realChainId) return;
+    lastPromptedChainRef.current = realChainId;
+    ensureBaseSepolia().catch((err) => {
+      setWalletError(formatWalletError(err).message);
+    });
+  }, [isConnected, wrongNetwork, realChainId, ensureBaseSepolia]);
 
   const handleSwitchToBaseSepolia = () => {
     setWalletError(null);
-    switchChain(
-      { chainId: TARGET_CHAIN_ID },
-      {
-        onError: (err) => setWalletError(formatWalletError(err).message)
-      }
-    );
+    ensureBaseSepolia().catch((err) => {
+      setWalletError(formatWalletError(err).message);
+    });
   };
 
   const handleConnect = () => {
@@ -504,10 +505,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="space-y-2 border-t border-border p-2.5">
         {!isCollapsed && (
           <div className="flex items-center justify-between gap-2 px-1">
-            <span className="font-mono text-[11px] text-muted">Base Sepolia</span>
+            <span
+              className={`truncate font-mono text-[11px] ${
+                wrongNetwork ? "text-warning" : "text-muted"
+              }`}
+              title={isConnected ? chainLabel : `Target: Base Sepolia (${TARGET_CHAIN_ID})`}
+            >
+              {isConnected ? chainLabel : `Base Sepolia (${TARGET_CHAIN_ID})`}
+            </span>
             <Link
               href="/#how-it-works"
-              className="text-xs text-muted hover:text-foreground focus:outline-none focus:ring-2 focus:ring-accent rounded"
+              className="shrink-0 text-xs text-muted hover:text-foreground focus:outline-none focus:ring-2 focus:ring-accent rounded"
             >
               Docs
             </Link>
@@ -724,6 +732,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
         </header>
+
+        {wrongNetwork && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 border-b border-warning-border bg-warning-soft px-5 py-2.5 text-xs lg:px-8"
+          >
+            <span className="text-warning">
+              Wrong wallet network: <strong>{chainLabel}</strong>. Switch to Base Sepolia (
+              {TARGET_CHAIN_ID}) to mint USDC, pay, or sign owner actions.
+            </span>
+            <button
+              type="button"
+              onClick={handleSwitchToBaseSepolia}
+              disabled={isSwitchingChain}
+              className="rounded-lg border border-warning-border bg-surface px-3 py-1 font-medium text-foreground hover:border-border-hover disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              {isSwitchingChain ? "Switching…" : "Switch to Base Sepolia"}
+            </button>
+          </div>
+        )}
 
         <main className="w-full flex-1 p-5 lg:p-8">{children}</main>
         <Footer fullWidth />

@@ -89,6 +89,8 @@ async function runTests() {
     "lib/types.ts",
     "lib/format.ts",
     "lib/deployments.ts",
+    "lib/network.ts",
+    "lib/useWalletNetwork.ts",
     "lib/walletErrors.ts",
     "lib/sampleData.ts",
     "lib/mockData.ts",
@@ -219,10 +221,87 @@ async function runTests() {
   assert(payStepSrc.includes("Get test USDC") && payStepSrc.includes('functionName: "mint"'), "ScanPaymentStep must support MockUSDC mint");
   assert(payStepSrc.includes('functionName: "transfer"') && payStepSrc.includes("waitForTransactionReceipt"), "ScanPaymentStep must execute and wait for ERC20 transfer receipt");
   assert(payStepSrc.includes("Basescan"), "ScanPaymentStep must include Basescan tx link");
+  assert(payStepSrc.includes("useWalletNetwork") && !payStepSrc.includes("useChainId"), "ScanPaymentStep must read real wallet chain via useWalletNetwork instead of useChainId");
+  assert(payStepSrc.includes("disabled={busy || wrongNetwork}"), "ScanPaymentStep must disable Get test USDC and Pay while on wrong network");
+  assert(payStepSrc.includes("Switch to Base Sepolia"), "ScanPaymentStep must show a Switch to Base Sepolia button when on wrong network");
 
   const pausePanelSrc = fs.readFileSync(path.resolve(__dirname, "../components/EmergencyPausePanel.tsx"), "utf8");
   assert(pausePanelSrc.includes('functionName: "owner"') && pausePanelSrc.includes("Read-only view"), "EmergencyPausePanel must verify on-chain owner() and show read-only view for non-owners");
   assert(pausePanelSrc.includes('functionName: fn'), "EmergencyPausePanel must sign pause/unpause in browser");
+  assert(pausePanelSrc.includes("useWalletNetwork") && !pausePanelSrc.includes("useChainId"), "EmergencyPausePanel must read real wallet chain via useWalletNetwork");
+  assert(shellSrc.includes("useWalletNetwork") && !shellSrc.includes("useChainId"), "AppShell must read real wallet chain via useWalletNetwork");
+
+  // Network detection, chain switching, and wallet_addEthereumChain fallback tests
+  const network = loadTsModule("lib/network.ts");
+  assert.strictEqual(network.parseChainId("0x1"), 1);
+  assert.strictEqual(network.parseChainId("0x14a34"), 84532);
+  assert.strictEqual(network.formatChainLabel(1), "Ethereum Mainnet (1)");
+  assert.strictEqual(network.formatChainLabel(84532), "Base Sepolia (84532)");
+  assert.strictEqual(network.isWrongNetwork(true, 1, 84532), true);
+  assert.strictEqual(network.isWrongNetwork(true, 84532, 84532), false);
+
+  // Case A: on chain 1 -> switchChain succeeds without wallet_addEthereumChain
+  let liveChain = 1;
+  let addChainCalled = 0;
+  await network.switchOrAddTargetChain({
+    currentChainId: liveChain,
+    targetChainId: 84532,
+    readChainId: async () => liveChain,
+    switchChain: async ({ chainId }) => {
+      liveChain = chainId;
+    },
+    getProvider: async () => ({
+      request: async ({ method }) => {
+        if (method === "wallet_addEthereumChain") addChainCalled += 1;
+      }
+    })
+  });
+  assert.strictEqual(liveChain, 84532);
+  assert.strictEqual(addChainCalled, 0);
+
+  // Case B: on chain 1 -> 84532 unknown (4902) -> calls wallet_addEthereumChain with Base Sepolia params
+  let liveChainUnknown = 1;
+  let addedParams = null;
+  await network.switchOrAddTargetChain({
+    currentChainId: liveChainUnknown,
+    targetChainId: 84532,
+    readChainId: async () => liveChainUnknown,
+    switchChain: async ({ chainId }) => {
+      if (!addedParams) {
+        const err = new Error("Unrecognized chain ID");
+        err.code = 4902;
+        throw err;
+      }
+      liveChainUnknown = chainId;
+    },
+    getProvider: async () => ({
+      request: async ({ method, params }) => {
+        if (method === "wallet_addEthereumChain") {
+          addedParams = params[0];
+          liveChainUnknown = 84532;
+        }
+      }
+    })
+  });
+  assert.strictEqual(liveChainUnknown, 84532);
+  assert.strictEqual(addedParams.chainId, "0x14a34");
+  assert.strictEqual(addedParams.rpcUrls[0], "https://sepolia.base.org");
+  assert.strictEqual(addedParams.blockExplorerUrls[0], "https://sepolia.basescan.org");
+  assert.strictEqual(addedParams.nativeCurrency.symbol, "ETH");
+
+  // Case C: wallet stays on chain 1 after switchChain -> throws clear wrong-network error
+  let refused = false;
+  try {
+    await network.switchOrAddTargetChain({
+      currentChainId: 1,
+      targetChainId: 84532,
+      readChainId: async () => 1,
+      switchChain: async () => {}
+    });
+  } catch (err) {
+    refused = err.message.includes("Ethereum Mainnet (1)");
+  }
+  assert.strictEqual(refused, true, "Must reject if wallet stays on chain 1 after switch attempt");
 
   console.log("3. Testing formatting helpers & /report/sample...");
   const format = loadTsModule("lib/format.ts");

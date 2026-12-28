@@ -2,22 +2,13 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
-import {
-  useAccount,
-  useChainId,
-  useConnect,
-  useReadContract,
-  useSwitchChain,
-  useWriteContract
-} from "wagmi";
+import { useConnect, useReadContract, useWriteContract } from "wagmi";
 import { waitForTransactionReceipt } from "wagmi/actions";
 import { CopyableAddress } from "@/components/CopyButton";
-import {
-  getExplorerTxUrl,
-  isConfiguredAddress
-} from "@/lib/deployments";
+import { getExplorerTxUrl, isConfiguredAddress } from "@/lib/deployments";
 import { formatRawUsdc } from "@/lib/format";
 import { PaymentRequiredPayload, QuoteResponse } from "@/lib/types";
+import { useWalletNetwork } from "@/lib/useWalletNetwork";
 import {
   DEFAULT_AGENT_WALLET_ADDRESS,
   DEFAULT_USDC_ADDRESS,
@@ -50,10 +41,17 @@ export function ScanPaymentStep({
   onSubmitTx,
   onError
 }: ScanPaymentStepProps) {
-  const { address, isConnected } = useAccount();
-  const chainId = useChainId();
+  const {
+    address,
+    isConnected,
+    realChainId,
+    chainLabel,
+    wrongNetwork,
+    isSwitchingChain,
+    ensureBaseSepolia,
+    readLiveChainId
+  } = useWalletNetwork();
   const { connectAsync, connectors, isPending: isConnecting } = useConnect();
-  const { switchChainAsync, isPending: isSwitchingChain } = useSwitchChain();
   const { writeContractAsync } = useWriteContract();
 
   const [payStage, setPayStage] = useState<TxStage>("idle");
@@ -76,7 +74,6 @@ export function ScanPaymentStep({
   const recipientValid = isConfiguredAddress(recipientCandidate);
 
   const amountRaw = BigInt(paymentInfo?.required_amount_raw || quote?.price_raw || "15000000");
-  const wrongNetwork = isConnected && chainId !== TARGET_CHAIN_ID;
 
   const {
     data: usdcBalance,
@@ -95,19 +92,30 @@ export function ScanPaymentStep({
 
   // Auto-prompt network switch when entering step 3 on a different chain
   useEffect(() => {
-    if (!isConnected || !wrongNetwork) {
+    if (!isConnected || !wrongNetwork || realChainId === undefined) {
       if (!wrongNetwork) lastPromptedChainRef.current = null;
       return;
     }
-    if (lastPromptedChainRef.current === chainId) return;
-    lastPromptedChainRef.current = chainId;
-    switchChainAsync({ chainId: TARGET_CHAIN_ID }).catch((err) => {
+    if (lastPromptedChainRef.current === realChainId) return;
+    lastPromptedChainRef.current = realChainId;
+    ensureBaseSepolia().catch((err) => {
       onError(formatWalletError(err).message);
     });
-  }, [isConnected, wrongNetwork, chainId, switchChainAsync, onError]);
+  }, [isConnected, wrongNetwork, realChainId, ensureBaseSepolia, onError]);
+
+  const handleManualSwitch = async () => {
+    onError(null);
+    try {
+      await ensureBaseSepolia();
+    } catch (err) {
+      onError(formatWalletError(err).message);
+    }
+  };
 
   const ensureConnectedOnBaseSepolia = async (): Promise<`0x${string}` | null> => {
     let activeAddress = address;
+    let activeChainId = (await readLiveChainId()) ?? realChainId;
+
     if (!isConnected || !activeAddress) {
       const connector = connectors[0];
       if (!connector) {
@@ -116,11 +124,21 @@ export function ScanPaymentStep({
       }
       const res = await connectAsync({ connector });
       activeAddress = res.accounts[0];
+      activeChainId = res.chainId;
     }
 
-    if (chainId !== TARGET_CHAIN_ID) {
-      await switchChainAsync({ chainId: TARGET_CHAIN_ID });
+    if (activeChainId !== TARGET_CHAIN_ID) {
+      await ensureBaseSepolia();
     }
+
+    const verifiedChainId = await readLiveChainId();
+    if (verifiedChainId !== undefined && verifiedChainId !== TARGET_CHAIN_ID) {
+      onError(
+        `MetaMask is still on chain ${verifiedChainId}. Switch to Base Sepolia (${TARGET_CHAIN_ID}) first.`
+      );
+      return null;
+    }
+
     return activeAddress ?? null;
   };
 
@@ -282,8 +300,8 @@ export function ScanPaymentStep({
         <button
           type="button"
           onClick={handleGetTestUsdc}
-          disabled={busy}
-          className="rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-border-hover hover:bg-surface-muted disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-accent"
+          disabled={busy || wrongNetwork}
+          className="rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-border-hover hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-accent"
         >
           {mintStage === "signing"
             ? "Confirm mint…"
@@ -299,18 +317,17 @@ export function ScanPaymentStep({
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning-border bg-warning-soft px-4 py-3 text-xs"
         >
           <div>
-            <p className="font-medium text-warning">Wrong network (chain {chainId})</p>
+            <p className="font-medium text-warning">
+              Wrong network: wallet is on {chainLabel}
+            </p>
             <p className="mt-0.5 text-muted">
-              Switch MetaMask to Base Sepolia (Chain ID {TARGET_CHAIN_ID}) before minting or paying.
+              Pay and Get test USDC are disabled until your wallet switches to Base Sepolia (
+              {TARGET_CHAIN_ID}).
             </p>
           </div>
           <button
             type="button"
-            onClick={() =>
-              switchChainAsync({ chainId: TARGET_CHAIN_ID }).catch((err) =>
-                onError(formatWalletError(err).message)
-              )
-            }
+            onClick={handleManualSwitch}
             disabled={isSwitchingChain}
             className="rounded-lg border border-warning-border bg-surface px-3 py-1.5 font-medium text-foreground hover:border-border-hover disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-accent"
           >
@@ -342,8 +359,12 @@ export function ScanPaymentStep({
             {isConnected && address ? (
               <div className="flex flex-col gap-0.5">
                 <CopyableAddress value={address} />
-                <span className="font-mono text-[11px] text-muted">
-                  {wrongNetwork ? `Chain ${chainId}` : `Base Sepolia (${TARGET_CHAIN_ID})`}
+                <span
+                  className={`font-mono text-[11px] ${
+                    wrongNetwork ? "text-warning" : "text-success"
+                  }`}
+                >
+                  {chainLabel}
                 </span>
               </div>
             ) : (
@@ -478,18 +499,22 @@ export function ScanPaymentStep({
             </button>
           )}
 
+          {wrongNetwork && (
+            <button
+              type="button"
+              onClick={handleManualSwitch}
+              disabled={isSwitchingChain}
+              className="rounded-lg border border-warning-border bg-warning-soft px-3.5 py-2 text-sm font-medium text-warning hover:opacity-90 disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              {isSwitchingChain ? "Switching…" : "Switch to Base Sepolia"}
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={
-              wrongNetwork
-                ? () =>
-                    switchChainAsync({ chainId: TARGET_CHAIN_ID }).catch((err) =>
-                      onError(formatWalletError(err).message)
-                    )
-                : handlePayWithWallet
-            }
-            disabled={busy}
-            className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-accent"
+            onClick={handlePayWithWallet}
+            disabled={busy || wrongNetwork}
+            className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-transform hover:scale-[1.02] hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-accent"
           >
             {isConnecting
               ? "Connecting wallet…"
@@ -497,8 +522,6 @@ export function ScanPaymentStep({
               ? "Switching network…"
               : !isConnected
               ? "Connect MetaMask"
-              : wrongNetwork
-              ? "Switch to Base Sepolia"
               : payStage === "signing"
               ? "Confirm in MetaMask…"
               : payStage === "pending"
