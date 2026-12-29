@@ -191,6 +191,6 @@ auditagent/
 | Findings normalizer & schema validation | **REAL** | Normalizes Slither JSON to `shared/schemas/finding.json` and validates reports against `shared/schemas/report.json`. |
 | Base Sepolia contracts & self-contained dashboard | **REAL** | `AgentWallet`, `Escrow`, `ReputationRegistry`, and `MockUSDC` deployed on Base Sepolia (`84532`); `dashboard/` builds self-contained for Vercel with MetaMask faucet mint, USDC payment, owner pause/unpause, and offline API banner. |
 | Foundry PoC test execution (`exploit_poc_runner`) | **REAL (for matching template)** | Runs isolated offline `forge test` with scrubbed env (`ffi = false`); sets `verified: true` only when `forge test` passes. |
-| Offline triage & PoC templates (`triage.py`, `fuzz_synthesizer.py`) | **TEMPLATE / DETERMINISTIC** | Offline heuristic severity filtering and deterministic PoC synthesis template matching (`SimpleReentrancy`). |
+| Offline triage & PoC templates (`triage.py`, `fuzz_synthesizer.py`) | **TEMPLATE / DETERMINISTIC** | Offline heuristic severity filtering and deterministic PoC synthesis template matching (`SimpleReentrancy` and `TreasuryVault`). |
 | Peer reviewer agent (`reviewer_agent/app.py`) | **TEMPLATE** | Local structural review microservice (`AUDITAGENT_REVIEWER_URL`); optional with clean fallback. |
 | Aderyn execution, Mythril, live LLM exploit generation | **PLANNED** | Aderyn SARIF normalizer exists (`aderyn_normalizer.py`); live LLM exploit synthesis, Aderyn CLI execution, and Mythril integration remain planned. |

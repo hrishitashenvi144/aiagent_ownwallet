@@ -308,7 +308,7 @@ def test_real_scan_treasury_vault_and_clean_contract_via_agent(monkeypatch):
 
 
 def test_real_poc_verifier_runs_template_and_does_not_fake_unsupported():
-    """Real exploit_poc_runner passes Forge test on SimpleReentrancy and reports unverified on TreasuryVault."""
+    """Real exploit_poc_runner passes Forge test on SimpleReentrancy and TreasuryVault, never on SafeVault."""
     finding = {
         "id": "SLITHER-REENTRANCY-ETH",
         "title": "Slither: Reentrancy Eth",
@@ -316,18 +316,91 @@ def test_real_poc_verifier_runs_template_and_does_not_fake_unsupported():
         "confidence": "High",
     }
 
-    unsupported = real_exploit_poc_runner_handler({
+    safe_result = real_exploit_poc_runner_handler({
+        "target": "SLITHER-REENTRANCY-ETH",
+        "contract_source": SAFE_VAULT_SOURCE,
+        "finding": finding,
+    })
+    assert safe_result["verified"] is False
+    assert safe_result["poc_test"] == ""
+
+    treasury_result = real_exploit_poc_runner_handler({
         "target": "SLITHER-REENTRANCY-ETH",
         "contract_source": TREASURY_VAULT_SOURCE,
         "finding": finding,
     })
-    assert unsupported["verified"] is False
-    assert unsupported["poc_test"] == ""
+    assert treasury_result["verified"] is True
+    assert treasury_result["poc_test"] == "test/PoCReentrancy.t.sol"
 
-    supported = real_exploit_poc_runner_handler({
+    simple_result = real_exploit_poc_runner_handler({
         "target": "SLITHER-REENTRANCY-ETH",
         "contract_source": SIMPLE_REENTRANCY_SOURCE,
         "finding": finding,
     })
-    assert supported["verified"] is True
-    assert supported["poc_test"] == "test/PoCReentrancy.t.sol"
+    assert simple_result["verified"] is True
+    assert simple_result["poc_test"] == "test/PoCReentrancy.t.sol"
+
+
+def test_agent_loop_verifies_treasury_vault_and_leaves_safe_vault_unverified(monkeypatch):
+    """AgentLoop sets verified=True and confidence=High only when real forge test PoC passes."""
+    monkeypatch.setenv("ENV", "production")
+    monkeypatch.setenv("ANALYSIS_BACKEND", "local")
+    monkeypatch.setenv("AUDITAGENT_LLM_PROVIDER", "mock")
+
+    import analysis.runner as runner_mod
+
+    # Simulate candidate reentrancy detector output so real forge PoC verifier executes on it
+    def detector_stub(source_code):
+        return {
+            "success": True,
+            "error": None,
+            "results": {
+                "detectors": [
+                    {
+                        "check": "reentrancy-eth",
+                        "impact": "High",
+                        "confidence": "Medium",
+                        "description": "Reentrancy in withdraw()",
+                        "elements": [{"name": "withdraw", "source_mapping": {"lines": [10, 18]}}],
+                    }
+                ]
+            },
+        }
+
+    monkeypatch.setattr(runner_mod, "run_slither_json", detector_stub)
+
+    registry = create_default_registry()
+
+    def _run_loop(job_id: str, source: str):
+        llm = FakeLLMClient(responses=[
+            json.dumps({
+                "action": "call_tool",
+                "tool_name": "stub_analysis",
+                "tool_input": {"contract_source": source, "scan_depth": "standard"},
+                "rationale": "Run static analysis.",
+            }),
+            json.dumps({"action": "finish", "rationale": "Done."}),
+        ])
+        loop = AgentLoop(
+            job_id=job_id,
+            contract_source=source,
+            tool_registry=registry,
+            llm_client=llm,
+            config=AgentLoopConfig(scan_depth="standard"),
+        )
+        return loop.run()
+
+    vuln_res = _run_loop("verify-treasury-01", TREASURY_VAULT_SOURCE)
+    assert vuln_res.status == "completed"
+    high_findings = [f for f in vuln_res.findings if f.get("severity") in ("Critical", "High")]
+    assert len(high_findings) >= 1
+    assert high_findings[0]["verified"] is True
+    assert high_findings[0]["confidence"] == "High"
+    assert high_findings[0]["poc_path"] == "test/PoCReentrancy.t.sol"
+
+    safe_res = _run_loop("verify-safevault-01", SAFE_VAULT_SOURCE)
+    assert safe_res.status == "completed"
+    safe_high = [f for f in safe_res.findings if f.get("severity") in ("Critical", "High")]
+    assert len(safe_high) >= 1
+    assert safe_high[0]["verified"] is False
+    assert safe_high[0]["confidence"] == "Low"

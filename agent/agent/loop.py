@@ -424,6 +424,7 @@ class AgentLoop:
                                 if f.get("severity") in ("Critical", "High"):
                                     if is_verified:
                                         f["verified"] = True
+                                        f["confidence"] = "High"
                                         if verify_data.get("poc_test"):
                                             f["poc_path"] = verify_data["poc_test"]
                                     elif not f.get("verified"):
