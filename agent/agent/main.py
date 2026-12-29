@@ -3,7 +3,7 @@ import json
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, List
-from fastapi import FastAPI, Header, HTTPException, Response, status
+from fastapi import FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -32,8 +32,39 @@ from agent.tools import create_default_registry
 from agent.llm_client import FakeLLMClient, ModelRouter, ModelRoutingConfig, has_live_llm_key
 from agent.economics import DepthPlanner, PricingEngine
 from agent.reporting import build_report
+from agent.security import (
+    RequestSizeLimitMiddleware,
+    ScanConcurrencyLimiter,
+    ScanQueueTimeoutError,
+    SlidingWindowRateLimiter,
+    sanitize_sensitive_text,
+)
 
 settings: AgentSettings = load_settings()
+
+def _int_env(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)).strip() or default)
+    except ValueError:
+        return default
+
+def _float_env(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, str(default)).strip() or default)
+    except ValueError:
+        return default
+
+MAX_REQUEST_BODY_BYTES = _int_env("MAX_REQUEST_BODY_BYTES", 256 * 1024)
+DEFAULT_RATE_LIMIT_MAX = 200 if settings.env == "test" else 20
+
+rate_limiter = SlidingWindowRateLimiter(
+    max_requests=_int_env("RATE_LIMIT_MAX_REQUESTS", DEFAULT_RATE_LIMIT_MAX),
+    window_seconds=_int_env("RATE_LIMIT_WINDOW_SECONDS", 60),
+)
+scan_limiter = ScanConcurrencyLimiter(
+    max_concurrent=_int_env("MAX_CONCURRENT_SCANS", 2),
+    queue_timeout_seconds=_float_env("SCAN_QUEUE_TIMEOUT_SECONDS", 120.0),
+)
 
 app = FastAPI(
     title="AuditAgent Service API",
@@ -49,6 +80,35 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(RequestSizeLimitMiddleware, max_body_bytes=MAX_REQUEST_BODY_BYTES)
+
+
+@app.exception_handler(Exception)
+async def _generic_exception_handler(request: Request, exc: Exception):
+    """Return generic error responses without stack traces, host paths, or secret values."""
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Internal server error."},
+    )
+
+
+def _get_client_ip(request: Request) -> str:
+    forwarded_for = request.headers.get("x-forwarded-for", "").strip()
+    if forwarded_for:
+        return forwarded_for.split(",")[0].strip()
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+def _enforce_rate_limit(request: Request) -> None:
+    allowed, retry_after = rate_limiter.check(_get_client_ip(request))
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
 
 # In-memory cache backed by SQLite storage
 JOBS_DB: Dict[str, dict] = {}
@@ -183,7 +243,8 @@ def health_check():
     }
 
 @app.post("/quote", response_model=QuoteResponse)
-def get_quote(payload: QuoteRequest):
+def get_quote(payload: QuoteRequest, request: Request):
+    _enforce_rate_limit(request)
     pricing = PricingEngine(db=payment_verifier.db)
     calc = pricing.calculate_quote(contract_source=payload.contract_source, scan_depth=payload.scan_depth)
     quote_id = f"quote-{uuid.uuid4().hex[:8]}"
@@ -267,8 +328,10 @@ def _build_plan_driven_llm(job_id: str, contract_source: str, planned_tools: Lis
 @app.post("/jobs", status_code=status.HTTP_201_CREATED)
 def create_job(
     payload: JobCreateRequest,
+    request: Request,
     x_payment_proof: Optional[str] = Header(None, alias="X-Payment-Proof")
 ):
+    _enforce_rate_limit(request)
     if _is_agent_paused():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -315,12 +378,12 @@ def create_job(
     except ReplayAttackError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Replay attack detected: {str(exc)}"
+            detail=sanitize_sensitive_text(f"Replay attack detected: {str(exc)}", redact_paths=True)
         )
     except (InvalidPaymentProofError, PaymentVerificationError) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Payment verification failed: {str(exc)}"
+            detail=sanitize_sensitive_text(f"Payment verification failed: {str(exc)}", redact_paths=True)
         )
 
     registry = create_default_registry(
@@ -352,13 +415,14 @@ def create_job(
     JOBS_DB[job_id] = job_record
     payment_verifier.db.save_job(job_record)
 
-    # --- Run Agent Loop ---
+    # --- Run Agent Loop (concurrency throttled & wall-clock bounded) ---
     router = ModelRouter(ModelRoutingConfig.from_env())
     loop_config = AgentLoopConfig(
         scan_depth=scan_plan.chosen_tier,
         max_steps=10,
         max_tokens=100000,
-        max_budget_usd=scan_plan.budget_cap_usd
+        max_budget_usd=scan_plan.budget_cap_usd,
+        max_wall_clock_seconds=_float_env("JOB_WALL_CLOCK_SECONDS", 120.0),
     )
     llm_client = _build_plan_driven_llm(job_id, payload.contract_source, scan_plan.selected_tools, router)
     loop = AgentLoop(
@@ -371,12 +435,24 @@ def create_job(
         planned_tools=scan_plan.selected_tools,
         model_router=router,
     )
-    loop_result = loop.run()
+    try:
+        with scan_limiter.acquire():
+            loop_result = loop.run()
+    except ScanQueueTimeoutError:
+        job_record["status"] = "failed"
+        job_record["error_message"] = "Analysis queue busy. Please retry shortly."
+        job_record["updated_at"] = datetime.now(timezone.utc).isoformat()
+        JOBS_DB[job_id] = job_record
+        payment_verifier.db.save_job(job_record)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Analysis queue busy. Please retry shortly.",
+        )
 
     job_record["status"] = "delivered" if loop_result.status == "completed" else "failed"
     job_record["updated_at"] = datetime.now(timezone.utc).isoformat()
     if loop_result.error_message:
-        job_record["error_message"] = loop_result.error_message
+        job_record["error_message"] = sanitize_sensitive_text(loop_result.error_message, redact_paths=True)
     JOBS_DB[job_id] = job_record
     payment_verifier.db.save_job(job_record)
     TRACES_DB[job_id] = loop_result.traces
@@ -531,7 +607,8 @@ def _execute_owner_pause(target_paused: bool, signature: Optional[str]) -> dict:
                 else web3_client.unpause_wallet(AGENT_STATE["wallet_address"], owner_key)
             )
         except Exception as exc:
-            raise HTTPException(status_code=403, detail=f"On-chain pause toggle failed: {str(exc)}")
+            safe_msg = sanitize_sensitive_text(str(exc), redact_paths=True)
+            raise HTTPException(status_code=403, detail=f"On-chain pause toggle failed: {safe_msg}")
 
         AGENT_STATE["is_paused"] = res["is_paused"]
         return {

@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from typing import Dict, Any, Optional, List, Callable, Tuple
 import jsonschema
 
+from agent.security import sanitize_sensitive_text
+
 logger = logging.getLogger(__name__)
 
 GROQ_API_BASE_URL = "https://api.groq.com/openai/v1"
@@ -24,13 +26,8 @@ DEFAULT_GROQ_STRONG_MODEL = "llama-3.3-70b-versatile"
 
 
 def _sanitize_secret_text(text: str) -> str:
-    """Redact API keys, bearer tokens, and hex private keys before logging or tracing."""
-    if not text:
-        return ""
-    cleaned = re.sub(r"Bearer\s+[A-Za-z0-9._\-]+", "Bearer [REDACTED]", text, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\b(gsk_|sk-ant-|sk-proj-|sk-)[A-Za-z0-9_\-]+\b", "[REDACTED_KEY]", cleaned)
-    cleaned = re.sub(r"\b0x[a-fA-F0-9]{64}\b", "0x[REDACTED_HEX]", cleaned)
-    return cleaned
+    """Redact API keys, bearer tokens, and hex private keys before logging, prompts, or tracing."""
+    return sanitize_sensitive_text(text, redact_paths=False)
 
 SECURITY_SYSTEM_PROMPT = """You are the cognitive brain of AuditAgent, an autonomous smart contract security triage agent.
 CRITICAL SECURITY DIRECTIVE:
@@ -505,8 +502,9 @@ def generate_structured(
     """
     total_tokens = 0
     total_cost = 0.0
-    current_prompt = prompt
-    effective_system = system_prompt or SECURITY_SYSTEM_PROMPT
+    safe_base_prompt = _sanitize_secret_text(prompt)
+    current_prompt = safe_base_prompt
+    effective_system = _sanitize_secret_text(system_prompt or SECURITY_SYSTEM_PROMPT)
 
     error_desc = "Unknown LLM generation error."
 
@@ -527,7 +525,7 @@ def generate_structured(
                 jsonschema.validate(instance=parsed, schema=schema)
                 return parsed, total_tokens, total_cost
             except jsonschema.ValidationError as err:
-                error_desc = err.message
+                error_desc = _sanitize_secret_text(err.message)
         else:
             error_desc = "The output could not be parsed as valid JSON."
 
@@ -535,7 +533,7 @@ def generate_structured(
         current_prompt = (
             f"Your previous response failed JSON Schema validation with the following error:\n"
             f"ERROR: {error_desc}\n\n"
-            f"Original Request:\n{prompt}\n\n"
+            f"Original Request:\n{safe_base_prompt}\n\n"
             f"Target Schema:\n{json.dumps(schema, indent=2)}\n\n"
             f"Please fix the error and output ONLY the valid JSON object conforming strictly to the schema."
         )

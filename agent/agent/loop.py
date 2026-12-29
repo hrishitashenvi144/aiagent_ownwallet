@@ -31,6 +31,7 @@ from agent.llm_client import (
     generate_structured,
     SECURITY_SYSTEM_PROMPT
 )
+from agent.security import sanitize_sensitive_text, sanitize_structure
 
 PLAN_SCHEMA = {
     "type": "object",
@@ -60,6 +61,7 @@ class AgentLoopConfig:
     max_budget_usd: Optional[float] = None
     scan_depth: str = "standard"
     max_spend_ratio: float = 0.70  # Max 70% of payment can be spent by agent
+    max_wall_clock_seconds: float = float(os.getenv("JOB_WALL_CLOCK_SECONDS", "120"))
 
 @dataclass
 class AgentLoopResult:
@@ -134,27 +136,28 @@ class AgentLoop:
         tokens_used: int = 0,
         model_routed: Optional[str] = None
     ) -> None:
-        """Append an execution step to the observability traces."""
+        """Append an execution step to the observability traces (with secret & path scrubbing)."""
         self.traces.append({
             "step_number": len(self.traces) + 1,
             "state": state,
             "tool_call": tool_call,
-            "tool_input": tool_input,
-            "tool_output": tool_output,
+            "tool_input": sanitize_structure(tool_input, redact_paths=True) if tool_input is not None else None,
+            "tool_output": sanitize_structure(tool_output, redact_paths=True) if tool_output is not None else None,
             "latency_ms": latency_ms,
             "cost_usd": round(cost_usd, 6),
             "tokens_used": tokens_used,
             "model_routed": model_routed,
-            "rationale": rationale,
+            "rationale": sanitize_sensitive_text(rationale, redact_paths=True),
             "timestamp": datetime.now(timezone.utc).isoformat()
         })
 
     def _fail_limit_exceeded(self, err: str) -> AgentLoopResult:
         """Record a limit breach trace and terminate the job safely as failed."""
+        safe_err = sanitize_sensitive_text(err, redact_paths=True)
         self.current_state = "TERMINATE_LIMIT_EXCEEDED"
         self._record_trace(
             state="TERMINATE_LIMIT_EXCEEDED",
-            rationale=err,
+            rationale=safe_err,
             cost_usd=0.0
         )
         return AgentLoopResult(
@@ -167,11 +170,15 @@ class AgentLoop:
             total_steps=self.step_counter,
             total_tokens=self.total_tokens,
             total_cost_usd=self.total_cost_usd,
-            error_message=err
+            error_message=safe_err
         )
 
-    def _check_limits(self) -> Optional[AgentLoopResult]:
-        """Enforce step, token, and budget guardrails."""
+    def _check_limits(self, wall_start: Optional[float] = None) -> Optional[AgentLoopResult]:
+        """Enforce step, token, budget, and wall-clock guardrails."""
+        if wall_start is not None and (time.monotonic() - wall_start) >= self.config.max_wall_clock_seconds:
+            return self._fail_limit_exceeded(
+                f"Guardrail breach: Job wall-clock timeout exceeded ({self.config.max_wall_clock_seconds:.1f}s)."
+            )
         if self.total_tokens >= self.config.max_tokens:
             return self._fail_limit_exceeded(
                 f"Guardrail breach: Token budget exceeded ({self.total_tokens}/{self.config.max_tokens} tokens)."
@@ -189,6 +196,7 @@ class AgentLoop:
         Halts safely at COMPLETE or TERMINATE_LIMIT_EXCEEDED.
         """
         wrapped_code = format_untrusted_code(self.contract_source)
+        wall_start = time.monotonic()
 
         while True:
             # -----------------------------------------------------------------
@@ -198,7 +206,7 @@ class AgentLoop:
                 return self._fail_limit_exceeded(
                     f"Guardrail breach: Step ceiling exceeded ({self.step_counter}/{self.config.max_steps} steps)."
                 )
-            limit_breach = self._check_limits()
+            limit_breach = self._check_limits(wall_start=wall_start)
             if limit_breach:
                 return limit_breach
 
@@ -489,7 +497,7 @@ class AgentLoop:
                 self.current_state = "REPLAN"
 
             except (ToolValidationError, ToolExecutionTimeoutError, ToolError) as exc:
-                err_msg = str(exc)
+                err_msg = sanitize_sensitive_text(str(exc), redact_paths=True)
                 self.tool_executions.append({
                     "tool_name": tool_name,
                     "success": False,
