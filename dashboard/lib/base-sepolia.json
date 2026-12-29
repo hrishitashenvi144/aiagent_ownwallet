@@ -1,0 +1,14 @@
+{
+  "chainId": 84532,
+  "rpcUrl": "https://sepolia.base.org",
+  "explorerUrl": "https://sepolia.basescan.org",
+  "deployBlock": "0x4929b68",
+  "owner": "0x2b87aE6152cdCbcf6a7ee1C3884c91440c96bf7b",
+  "agentSessionKeyAddress": "0x416c07Dc6Cb2EcCe016B29664D129Ea5117EAa3C",
+  "contracts": {
+    "MockUSDC": "0x03b714eC1D140AfaED2aE0b013277291df9B2Ce2",
+    "AgentWallet": "0xb2d34137895e85A379FD1d3B155619D6a6cb790B",
+    "Escrow": "0x931FFaBbf61Eb28040C5C06EE12035dCF32FE710",
+    "ReputationRegistry": "0x38F99d21A1B285244deF78734a64e8E9ad7602CA"
+  }
+}

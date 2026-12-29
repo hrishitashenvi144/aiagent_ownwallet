@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { useConnect, useDisconnect } from "wagmi";
-import { fetchAgentStatus } from "@/lib/api";
+import { API_BASE, fetchAgentStatus } from "@/lib/api";
 import { truncateAddress } from "@/lib/format";
 import { useWalletNetwork } from "@/lib/useWalletNetwork";
 import { TARGET_CHAIN_ID } from "@/lib/wagmi";
@@ -732,6 +732,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
         </header>
+
+        {agentLiveState === "offline" && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-5 py-2 text-xs text-muted lg:px-8"
+          >
+            <span>
+              <strong className="font-medium text-foreground">Agent API offline:</strong> Unable to reach{" "}
+              <code className="font-mono text-[11px] text-foreground">{API_BASE}</code>. Showing fallback demo data where available.
+            </span>
+            <span className="font-mono text-[11px] text-muted">Offline mode</span>
+          </div>
+        )}
 
         {wrongNetwork && (
           <div

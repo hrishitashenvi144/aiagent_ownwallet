@@ -1,3 +1,5 @@
+import bundledBaseSepolia from "./base-sepolia.json";
+
 export interface DeploymentManifest {
   chainId: number;
   rpcUrl: string;
@@ -30,11 +32,11 @@ interface RawDeploymentJson {
 function parseInjectedDeployment(): RawDeploymentJson {
   if (process.env.ENV === "test") return {};
   const raw = process.env.NEXT_PUBLIC_BASE_SEPOLIA_DEPLOYMENT;
-  if (!raw) return {};
+  if (!raw) return bundledBaseSepolia as RawDeploymentJson;
   try {
     return JSON.parse(raw) as RawDeploymentJson;
   } catch {
-    return {};
+    return bundledBaseSepolia as RawDeploymentJson;
   }
 }
 

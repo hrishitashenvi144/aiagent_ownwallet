@@ -7,8 +7,8 @@ function readSharedBaseSepoliaDeployment() {
   }
 
   const candidates = [
-    path.resolve(__dirname, "../shared/deployments/base-sepolia.json"),
-    path.resolve(__dirname, "shared/deployments/base-sepolia.json")
+    path.resolve(__dirname, "lib/base-sepolia.json"),
+    path.resolve(__dirname, "../shared/deployments/base-sepolia.json")
   ];
 
   for (const filePath of candidates) {

@@ -22,6 +22,9 @@ function loadTsModule(relPath, cache = {}) {
   const localRequire = (spec) => {
     if (spec.startsWith("./") || spec.startsWith("../")) {
       const target = path.resolve(path.dirname(fullPath), spec);
+      if (target.endsWith(".json") && fs.existsSync(target)) {
+        return JSON.parse(fs.readFileSync(target, "utf8"));
+      }
       const tsFile = target.endsWith(".ts") ? target : `${target}.ts`;
       if (fs.existsSync(tsFile)) {
         return loadTsModule(path.relative(path.resolve(__dirname, ".."), tsFile), cache);
@@ -359,6 +362,41 @@ contract VaultCheck {
   } finally {
     global.fetch = origFetch;
   }
+
+  console.log("5. Checking self-contained Vercel deployment bundle & Offline state...");
+  assert(
+    fs.existsSync(path.resolve(__dirname, "../lib/base-sepolia.json")),
+    "Missing synced dashboard/lib/base-sepolia.json"
+  );
+  assert(
+    fs.existsSync(path.resolve(__dirname, "../scripts/sync-deployments.js")),
+    "Missing dashboard/scripts/sync-deployments.js"
+  );
+  const bundledManifest = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, "../lib/base-sepolia.json"), "utf8")
+  );
+  assert.strictEqual(bundledManifest.chainId, 84532);
+  assert.strictEqual(bundledManifest.contracts.MockUSDC, "0x03b714eC1D140AfaED2aE0b013277291df9B2Ce2");
+  assert(!JSON.stringify(bundledManifest).toLowerCase().includes("privatekey"));
+
+  const origEnv = process.env.ENV;
+  const origInjected = process.env.NEXT_PUBLIC_BASE_SEPOLIA_DEPLOYMENT;
+  try {
+    process.env.ENV = "production";
+    delete process.env.NEXT_PUBLIC_BASE_SEPOLIA_DEPLOYMENT;
+    const deploymentsMod = loadTsModule("lib/deployments.ts");
+    assert.strictEqual(deploymentsMod.BASE_SEPOLIA_DEPLOYMENT.chainId, 84532);
+    assert.strictEqual(
+      deploymentsMod.BASE_SEPOLIA_DEPLOYMENT.agentWalletAddress,
+      "0xb2d34137895e85A379FD1d3B155619D6a6cb790B"
+    );
+  } finally {
+    if (origEnv === undefined) delete process.env.ENV;
+    else process.env.ENV = origEnv;
+    if (origInjected !== undefined) process.env.NEXT_PUBLIC_BASE_SEPOLIA_DEPLOYMENT = origInjected;
+  }
+
+  assert(shellSrc.includes("Agent API offline:"), "AppShell must show clear Offline banner when API is unreachable");
 
   console.log("All dashboard shell & route tests PASSED.");
   process.exit(0);
