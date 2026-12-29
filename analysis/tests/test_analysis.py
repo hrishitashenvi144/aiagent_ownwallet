@@ -92,3 +92,36 @@ def test_runner_includes_reviewer_opinion(monkeypatch):
     assert result["second_opinion"]["notes"] == (
         "Review completed successfully."
     )
+
+
+def test_local_analysis_backend_invokes_slither_directly(monkeypatch):
+    import json
+    import pytest
+    from analysis import runner
+
+    monkeypatch.setenv("ANALYSIS_BACKEND", "local")
+    seen_commands = []
+
+    class FakeProc:
+        returncode = 0
+        stdout = json.dumps({"success": True, "error": None, "results": {"detectors": []}})
+        stderr = ""
+
+    def fake_run(cmd, **kwargs):
+        seen_commands.append(cmd)
+        return FakeProc()
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    report = runner.run_analysis(
+        "pragma solidity ^0.8.20; contract LocalCheck {}",
+        scan_depth="quick",
+        job_id="local-backend-test",
+    )
+    assert report["job_id"] == "local-backend-test"
+    assert len(seen_commands) == 1
+    assert seen_commands[0][0] == "slither"
+    assert "--json" in seen_commands[0]
+
+    monkeypatch.setenv("ANALYSIS_BACKEND", "invalid_mode")
+    with pytest.raises(ValueError, match="ANALYSIS_BACKEND"):
+        runner.run_slither_json("pragma solidity ^0.8.20; contract BadBackend {}")

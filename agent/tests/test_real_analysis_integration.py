@@ -10,6 +10,7 @@ Integration Tests for Real Containerized Analysis Runner inside Agent Core:
 import json
 import os
 from pathlib import Path
+from typing import Optional
 import jsonschema
 import pytest
 
@@ -81,18 +82,42 @@ def _load_report_validator():
     return report_schema, finding_schema
 
 
-def _docker_available() -> bool:
+def _real_scanner_backend() -> tuple[Optional[str], str]:
+    """Quickly select local Slither or healthy Docker sandbox (3s timeout); return (backend, skip_reason)."""
+    import shutil
     import subprocess
+
+    has_slither = bool(shutil.which("slither"))
+    requested = os.getenv("ANALYSIS_BACKEND", "").strip().lower()
+    if requested == "local":
+        return ("local", "") if has_slither else (None, "ANALYSIS_BACKEND=local set, but `slither` CLI not installed locally.")
+    if has_slither:
+        return "local", ""
+
+    if not shutil.which("docker"):
+        return None, "docker CLI and local `slither` CLI unavailable."
     try:
-        res = subprocess.run(
-            ["docker", "image", "inspect", os.getenv("AUDITAGENT_ANALYSIS_IMAGE", "auditagent-analysis-sandbox:latest")],
+        info = subprocess.run(
+            ["docker", "info", "--format", "{{.ServerVersion}}"],
             capture_output=True,
-            timeout=10,
+            timeout=3,
             check=False,
         )
-        return res.returncode == 0
-    except Exception:
-        return False
+        if info.returncode != 0:
+            return None, "Docker daemon unreachable (`docker info` failed) and local `slither` CLI not installed."
+        img = subprocess.run(
+            ["docker", "image", "inspect", os.getenv("AUDITAGENT_ANALYSIS_IMAGE", "auditagent-analysis-sandbox:latest")],
+            capture_output=True,
+            timeout=3,
+            check=False,
+        )
+        if img.returncode != 0:
+            return None, "Docker sandbox image not built and local `slither` CLI not installed."
+        return "docker", ""
+    except subprocess.TimeoutExpired:
+        return None, "Docker daemon timed out (>3s) on `docker info` and local `slither` CLI not installed."
+    except Exception as exc:
+        return None, f"Docker check failed ({exc}) and local `slither` CLI not installed."
 
 
 def test_real_docker_command_enforces_network_none_and_limits(monkeypatch):
@@ -202,10 +227,14 @@ def test_scanner_timeout_fails_job_safely_and_records_trace(monkeypatch):
     )
 
 
-@pytest.mark.skipif(not _docker_available(), reason="Docker Desktop or auditagent-analysis-sandbox image unavailable")
 def test_real_scan_treasury_vault_and_clean_contract_via_agent(monkeypatch):
-    """Run real Docker/Slither scans via Agent Core on TreasuryVault (reentrancy) and SafeVault (clean)."""
+    """Run real Slither scans (local or Docker) via Agent Core on TreasuryVault and SafeVault."""
+    backend, skip_reason = _real_scanner_backend()
+    if backend is None:
+        pytest.skip(skip_reason)
+
     monkeypatch.setenv("ENV", "production")
+    monkeypatch.setenv("ANALYSIS_BACKEND", backend)
     monkeypatch.setenv("AUDITAGENT_LLM_PROVIDER", "mock")
 
     registry = create_default_registry()
@@ -215,7 +244,7 @@ def test_real_scan_treasury_vault_and_clean_contract_via_agent(monkeypatch):
         "stub_analysis",
         {"contract_source": SAFE_VAULT_SOURCE, "scan_depth": "quick", "job_id": "real-clean-01"},
     )
-    assert clean_out["data"]["analyzer"] == "slither_docker"
+    assert clean_out["data"]["analyzer"] in ("slither_local", "slither_docker")
     non_info_clean = [
         f for f in clean_out["data"]["findings"]
         if f.get("severity") != "Informational"

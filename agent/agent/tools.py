@@ -278,9 +278,10 @@ def real_analysis_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
     except Exception as exc:
         raise ToolError(f"Real analysis runner failed: {exc}") from exc
 
+    backend = os.getenv("ANALYSIS_BACKEND", "docker").strip().lower() or "docker"
     findings = report.get("findings", [])
     return {
-        "analyzer": "slither_docker",
+        "analyzer": "slither_local" if backend == "local" else "slither_docker",
         "findings_count": len(findings),
         "findings": findings,
         "contract_lines": len(contract_source.splitlines()) if contract_source else 0,

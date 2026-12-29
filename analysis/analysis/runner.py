@@ -17,15 +17,41 @@ from analysis.triage import triage_findings
 logger = logging.getLogger(__name__)
 
 
-def run_slither_json(
+def _parse_slither_subprocess_result(
+    stdout: str,
+    stderr: str,
+    returncode: int,
+) -> dict[str, Any]:
+    """Validate and parse JSON output returned by Slither."""
+    if returncode != 0:
+        raise RuntimeError(
+            "Slither execution failed.\n"
+            f"Exit code: {returncode}\n"
+            f"Error: {(stderr or '')[:1500]}\n"
+            f"Output: {(stdout or '')[:500]}"
+        )
+
+    try:
+        output = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            "Slither did not return valid JSON.\n"
+            f"Output: {(stdout or '')[:500]}"
+        ) from exc
+
+    if not isinstance(output, dict) or output.get("success") is not True:
+        raise RuntimeError(
+            f"Slither reported an unsuccessful analysis: {output}"
+        )
+
+    return output
+
+
+def _run_slither_docker(
     source_code: str,
     timeout_seconds: int = 180,
 ) -> dict[str, Any]:
     """Execute Slither inside an isolated Docker container."""
-
-    if not source_code or not source_code.strip():
-        raise ValueError("Solidity source code cannot be empty.")
-
     image = os.getenv(
         "AUDITAGENT_ANALYSIS_IMAGE",
         "auditagent-analysis-sandbox:latest",
@@ -34,14 +60,9 @@ def run_slither_json(
     with tempfile.TemporaryDirectory(
         prefix="auditagent-contract-"
     ) as temporary_directory:
-
         source_dir = Path(temporary_directory)
         source_file = source_dir / "SubmittedContract.sol"
-
-        source_file.write_text(
-            source_code,
-            encoding="utf-8",
-        )
+        source_file.write_text(source_code, encoding="utf-8")
 
         mount_path = str(source_dir.resolve()).replace("\\", "/")
 
@@ -73,44 +94,85 @@ def run_slither_json(
                 timeout=timeout_seconds,
                 check=False,
             )
-
         except FileNotFoundError as exc:
             raise RuntimeError(
                 "Docker executable was not found. "
                 "Check whether Docker Desktop is installed and running."
             ) from exc
-
         except subprocess.TimeoutExpired as exc:
             raise TimeoutError(
                 f"Slither analysis exceeded {timeout_seconds} seconds."
             ) from exc
 
-        if result.returncode != 0:
-            raise RuntimeError(
-                "Slither execution failed.\n"
-                f"Exit code: {result.returncode}\n"
-                f"Error: {result.stderr[:3000]}\n"
-                f"Output: {result.stdout[:1000]}"
-            )
+        return _parse_slither_subprocess_result(
+            result.stdout,
+            result.stderr,
+            result.returncode,
+        )
+
+
+def _run_slither_local(
+    source_code: str,
+    timeout_seconds: int = 180,
+) -> dict[str, Any]:
+    """Execute Slither directly as a local subprocess (for hosted containers without Docker-in-Docker)."""
+    with tempfile.TemporaryDirectory(
+        prefix="auditagent-contract-"
+    ) as temporary_directory:
+        source_dir = Path(temporary_directory)
+        source_file = source_dir / "SubmittedContract.sol"
+        source_file.write_text(source_code, encoding="utf-8")
+
+        command = [
+            "slither",
+            str(source_file),
+            "--fail-none",
+            "--json", "-",
+        ]
 
         try:
-            output = json.loads(result.stdout)
-
-        except json.JSONDecodeError as exc:
+            result = subprocess.run(
+                command,
+                cwd=str(source_dir),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout_seconds,
+                check=False,
+            )
+        except FileNotFoundError as exc:
             raise RuntimeError(
-                "Slither did not return valid JSON.\n"
-                f"Output: {result.stdout[:1000]}"
+                "Slither executable was not found for ANALYSIS_BACKEND=local."
+            ) from exc
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError(
+                f"Slither analysis exceeded {timeout_seconds} seconds."
             ) from exc
 
-        if (
-            not isinstance(output, dict)
-            or output.get("success") is not True
-        ):
-            raise RuntimeError(
-                f"Slither reported an unsuccessful analysis: {output}"
-            )
+        return _parse_slither_subprocess_result(
+            result.stdout,
+            result.stderr,
+            result.returncode,
+        )
 
-        return output
+
+def run_slither_json(
+    source_code: str,
+    timeout_seconds: int = 180,
+) -> dict[str, Any]:
+    """Execute Slither via the configured backend (ANALYSIS_BACKEND=docker|local)."""
+    if not source_code or not source_code.strip():
+        raise ValueError("Solidity source code cannot be empty.")
+
+    backend = os.getenv("ANALYSIS_BACKEND", "docker").strip().lower() or "docker"
+    if backend == "docker":
+        return _run_slither_docker(source_code, timeout_seconds=timeout_seconds)
+    if backend == "local":
+        return _run_slither_local(source_code, timeout_seconds=timeout_seconds)
+    raise ValueError(
+        f"Unsupported ANALYSIS_BACKEND '{backend}'. Expected 'docker' or 'local'."
+    )
 
 
 def request_reviewer_review(
