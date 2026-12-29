@@ -8,11 +8,29 @@ Features:
 
 import os
 import json
+import logging
 import re
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Dict, Any, Optional, List, Callable, Tuple
 import jsonschema
+
+logger = logging.getLogger(__name__)
+
+GROQ_API_BASE_URL = "https://api.groq.com/openai/v1"
+DEFAULT_GROQ_CHEAP_MODEL = "llama-3.1-8b-instant"
+DEFAULT_GROQ_STRONG_MODEL = "llama-3.3-70b-versatile"
+
+
+def _sanitize_secret_text(text: str) -> str:
+    """Redact API keys, bearer tokens, and hex private keys before logging or tracing."""
+    if not text:
+        return ""
+    cleaned = re.sub(r"Bearer\s+[A-Za-z0-9._\-]+", "Bearer [REDACTED]", text, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\b(gsk_|sk-ant-|sk-proj-|sk-)[A-Za-z0-9_\-]+\b", "[REDACTED_KEY]", cleaned)
+    cleaned = re.sub(r"\b0x[a-fA-F0-9]{64}\b", "0x[REDACTED_HEX]", cleaned)
+    return cleaned
 
 SECURITY_SYSTEM_PROMPT = """You are the cognitive brain of AuditAgent, an autonomous smart contract security triage agent.
 CRITICAL SECURITY DIRECTIVE:
@@ -186,17 +204,29 @@ class AnthropicLLMClient(BaseLLMClient):
         )
 
 class OpenAILLMClient(BaseLLMClient):
-    """OpenAI Chat Completions API client implementing BaseLLMClient via httpx."""
+    """OpenAI-compatible Chat Completions API client (supports OpenAI and Groq endpoints)."""
 
     def __init__(
         self,
         api_key: Optional[str] = None,
         model: str = "gpt-4o-mini",
-        timeout_seconds: float = 30.0
+        timeout_seconds: float = 30.0,
+        base_url: str = "https://api.openai.com/v1",
+        env_key_name: str = "OPENAI_API_KEY",
+        provider_label: str = "OpenAI",
+        max_http_retries: int = 2,
+        retry_backoff_seconds: float = 0.5,
+        enforce_json_object: bool = False,
     ):
-        self.api_key = api_key or os.getenv("OPENAI_API_KEY", "")
+        self.env_key_name = env_key_name
+        self.provider_label = provider_label
+        self.api_key = (api_key if api_key is not None else os.getenv(env_key_name, "")).strip()
         self.model = model
         self.timeout_seconds = timeout_seconds
+        self.base_url = base_url.rstrip("/")
+        self.max_http_retries = max_http_retries
+        self.retry_backoff_seconds = retry_backoff_seconds
+        self.enforce_json_object = enforce_json_object
 
     def generate(
         self,
@@ -206,14 +236,14 @@ class OpenAILLMClient(BaseLLMClient):
         temperature: float = 0.0
     ) -> LLMResponse:
         if not self.api_key:
-            raise RuntimeError("OPENAI_API_KEY is not configured.")
+            raise RuntimeError(f"{self.env_key_name} is not configured.")
         import httpx
 
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
-        payload = {
+        payload: Dict[str, Any] = {
             "model": self.model,
             "max_tokens": max_tokens,
             "temperature": temperature,
@@ -222,26 +252,85 @@ class OpenAILLMClient(BaseLLMClient):
                 {"role": "user", "content": prompt},
             ],
         }
-        resp = httpx.post(
-            "https://api.openai.com/v1/chat/completions",
-            headers=headers,
-            json=payload,
-            timeout=self.timeout_seconds,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        text = data["choices"][0]["message"]["content"]
-        usage = data.get("usage", {})
-        p_tok = int(usage.get("prompt_tokens", 0))
-        c_tok = int(usage.get("completion_tokens", 0))
-        cost = (p_tok * 0.15 + c_tok * 0.60) / 1_000_000
-        return LLMResponse(
-            content=text,
-            tokens_used=p_tok + c_tok,
-            prompt_tokens=p_tok,
-            completion_tokens=c_tok,
-            cost_usd=cost,
-            model_name=self.model,
+        if self.enforce_json_object:
+            payload["response_format"] = {"type": "json_object"}
+
+        endpoint = f"{self.base_url}/chat/completions"
+        last_error_msg = f"{self.provider_label} request failed."
+        attempts = max(1, self.max_http_retries + 1)
+
+        for attempt in range(attempts):
+            try:
+                resp = httpx.post(
+                    endpoint,
+                    headers=headers,
+                    json=payload,
+                    timeout=self.timeout_seconds,
+                )
+                if resp.status_code == 429 or resp.status_code >= 500:
+                    last_error_msg = f"{self.provider_label} API HTTP {resp.status_code} (rate limit or server error)."
+                    logger.warning("%s (attempt %d/%d)", last_error_msg, attempt + 1, attempts)
+                    if attempt + 1 < attempts:
+                        time.sleep(min(2.0, self.retry_backoff_seconds * (2 ** attempt)))
+                        continue
+                    raise RuntimeError(last_error_msg)
+
+                resp.raise_for_status()
+                data = resp.json()
+                text = data["choices"][0]["message"]["content"]
+                usage = data.get("usage", {})
+                p_tok = int(usage.get("prompt_tokens", 0))
+                c_tok = int(usage.get("completion_tokens", 0))
+                cost = (p_tok * 0.15 + c_tok * 0.60) / 1_000_000
+                return LLMResponse(
+                    content=text,
+                    tokens_used=p_tok + c_tok,
+                    prompt_tokens=p_tok,
+                    completion_tokens=c_tok,
+                    cost_usd=cost,
+                    model_name=self.model,
+                )
+            except httpx.HTTPStatusError as exc:
+                status_code = exc.response.status_code if exc.response is not None else "unknown"
+                last_error_msg = f"{self.provider_label} API HTTP {status_code}."
+                logger.warning("%s", last_error_msg)
+                raise RuntimeError(last_error_msg) from None
+            except httpx.RequestError as exc:
+                safe_detail = _sanitize_secret_text(exc.__class__.__name__)
+                last_error_msg = f"{self.provider_label} network/timeout error ({safe_detail})."
+                logger.warning("%s (attempt %d/%d)", last_error_msg, attempt + 1, attempts)
+                if attempt + 1 < attempts:
+                    time.sleep(min(2.0, self.retry_backoff_seconds * (2 ** attempt)))
+                    continue
+                raise RuntimeError(last_error_msg) from None
+            except (KeyError, IndexError, TypeError, ValueError) as exc:
+                safe_detail = _sanitize_secret_text(str(exc))
+                raise RuntimeError(f"{self.provider_label} malformed response ({safe_detail}).") from None
+
+        raise RuntimeError(last_error_msg)
+
+
+class GroqLLMClient(OpenAILLMClient):
+    """Groq LLM client using Groq's OpenAI-compatible API endpoint."""
+
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        model: str = DEFAULT_GROQ_CHEAP_MODEL,
+        timeout_seconds: float = 30.0,
+        max_http_retries: int = 2,
+        retry_backoff_seconds: float = 0.5,
+    ):
+        super().__init__(
+            api_key=api_key,
+            model=model,
+            timeout_seconds=timeout_seconds,
+            base_url=os.getenv("GROQ_BASE_URL", GROQ_API_BASE_URL),
+            env_key_name="GROQ_API_KEY",
+            provider_label="Groq",
+            max_http_retries=max_http_retries,
+            retry_backoff_seconds=retry_backoff_seconds,
+            enforce_json_object=True,
         )
 
 def _has_real_key(env_name: str) -> bool:
@@ -257,19 +346,27 @@ def _has_real_key(env_name: str) -> bool:
 def has_live_llm_key() -> bool:
     """Return True if a configured or auto-detected LLM API key is available."""
     provider = os.getenv("LLM_PROVIDER", "").strip().lower()
+    if provider == "groq":
+        return _has_real_key("GROQ_API_KEY")
     if provider == "anthropic":
         return _has_real_key("ANTHROPIC_API_KEY")
     if provider == "openai":
         return _has_real_key("OPENAI_API_KEY")
     if provider in ("fake", "mock", "none"):
         return False
-    return _has_real_key("ANTHROPIC_API_KEY") or _has_real_key("OPENAI_API_KEY")
+    return (
+        _has_real_key("GROQ_API_KEY")
+        or _has_real_key("ANTHROPIC_API_KEY")
+        or _has_real_key("OPENAI_API_KEY")
+    )
 
 
 def _resolve_provider(provider: Optional[str] = None) -> str:
     explicit = (provider or os.getenv("LLM_PROVIDER", "")).strip().lower()
     if explicit:
         return explicit
+    if _has_real_key("GROQ_API_KEY"):
+        return "groq"
     if _has_real_key("ANTHROPIC_API_KEY"):
         return "anthropic"
     if _has_real_key("OPENAI_API_KEY"):
@@ -284,6 +381,10 @@ def create_llm_client(
 ) -> BaseLLMClient:
     """Factory returning the configured LLM client (defaults to FakeLLMClient when no API key is set)."""
     selected = _resolve_provider(provider)
+    if selected == "groq" and _has_real_key("GROQ_API_KEY"):
+        return GroqLLMClient(
+            model=model or os.getenv("LLM_MODEL") or os.getenv("CHEAP_LLM_MODEL") or DEFAULT_GROQ_CHEAP_MODEL
+        )
     if selected == "anthropic" and _has_real_key("ANTHROPIC_API_KEY"):
         return AnthropicLLMClient(model=model or os.getenv("LLM_MODEL", "claude-3-5-sonnet-20241022"))
     if selected == "openai" and _has_real_key("OPENAI_API_KEY"):
@@ -301,12 +402,19 @@ class ModelRoutingConfig:
     @classmethod
     def from_env(cls) -> "ModelRoutingConfig":
         provider = _resolve_provider()
-        default_cheap = "gpt-4o-mini" if provider == "openai" else "claude-3-5-haiku-20241022"
-        default_strong = "gpt-4o" if provider == "openai" else "claude-3-5-sonnet-20241022"
+        if provider == "groq":
+            default_cheap = DEFAULT_GROQ_CHEAP_MODEL
+            default_strong = DEFAULT_GROQ_STRONG_MODEL
+        elif provider == "openai":
+            default_cheap = "gpt-4o-mini"
+            default_strong = "gpt-4o"
+        else:
+            default_cheap = "claude-3-5-haiku-20241022"
+            default_strong = "claude-3-5-sonnet-20241022"
         return cls(
             provider=provider,
-            cheap_model=os.getenv("CHEAP_LLM_MODEL", default_cheap),
-            strong_model=os.getenv("STRONG_LLM_MODEL", default_strong),
+            cheap_model=os.getenv("CHEAP_LLM_MODEL", "").strip() or default_cheap,
+            strong_model=os.getenv("STRONG_LLM_MODEL", "").strip() or default_strong,
         )
 
 
@@ -400,8 +508,16 @@ def generate_structured(
     current_prompt = prompt
     effective_system = system_prompt or SECURITY_SYSTEM_PROMPT
 
+    error_desc = "Unknown LLM generation error."
+
     for attempt in range(1, max_retries + 1):
-        response = llm.generate(prompt=current_prompt, system_prompt=effective_system)
+        try:
+            response = llm.generate(prompt=current_prompt, system_prompt=effective_system)
+        except Exception as exc:
+            error_desc = _sanitize_secret_text(str(exc))
+            logger.warning("LLM provider call failed (attempt %d/%d): %s", attempt, max_retries, error_desc)
+            continue
+
         total_tokens += response.tokens_used
         total_cost += response.cost_usd
 
