@@ -326,6 +326,12 @@ def real_exploit_poc_runner_handler(arguments: Dict[str, Any]) -> Dict[str, Any]
     _ensure_analysis_on_path()
     try:
         from analysis.fuzz_synthesizer import synthesize_poc
+        from analysis.sandbox import (
+            build_scrubbed_env,
+            find_cached_solc,
+            run_isolated_subprocess,
+            validate_solidity_input,
+        )
     except ImportError as exc:
         return {
             "target": target,
@@ -334,11 +340,27 @@ def real_exploit_poc_runner_handler(arguments: Dict[str, Any]) -> Dict[str, Any]
             "logs": f"PoC synthesizer unavailable: {exc}",
         }
 
+    try:
+        validate_solidity_input(contract_source)
+    except ValueError as exc:
+        return {
+            "target": target,
+            "verified": False,
+            "poc_test": "",
+            "logs": f"Input validation rejected contract_source: {exc}",
+        }
+
     with tempfile.TemporaryDirectory(prefix="auditagent-poc-") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        project_dir = tmp_root / "proj"
+        home_dir = tmp_root / "home"
+        project_dir.mkdir(parents=True, exist_ok=True)
+        home_dir.mkdir(parents=True, exist_ok=True)
+
         synth = synthesize_poc(
             source_code=contract_source,
             finding=finding,
-            output_dir=tmp_dir,
+            output_dir=project_dir,
         )
         if not synth.get("generated"):
             return {
@@ -349,16 +371,18 @@ def real_exploit_poc_runner_handler(arguments: Dict[str, Any]) -> Dict[str, Any]
             }
 
         forge_bin = _find_forge_binary()
+        cmd = [forge_bin, "test", "--offline"]
+        cached_solc = find_cached_solc("0.8.20")
+        if cached_solc:
+            cmd.extend(["--use", cached_solc])
+
+        scrubbed_env = build_scrubbed_env(home_dir, mode="forge")
         try:
-            proc = subprocess.run(
-                [forge_bin, "test"],
-                cwd=tmp_dir,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=45,
-                check=False,
+            proc = run_isolated_subprocess(
+                cmd,
+                cwd=project_dir,
+                env=scrubbed_env,
+                timeout_seconds=45,
             )
         except FileNotFoundError:
             return {
@@ -367,12 +391,12 @@ def real_exploit_poc_runner_handler(arguments: Dict[str, Any]) -> Dict[str, Any]
                 "poc_test": synth.get("test_path", ""),
                 "logs": "Foundry forge binary not found to execute synthesized PoC test.",
             }
-        except subprocess.TimeoutExpired:
+        except TimeoutError:
             return {
                 "target": target,
                 "verified": False,
                 "poc_test": synth.get("test_path", ""),
-                "logs": "Foundry PoC execution timed out.",
+                "logs": "Foundry PoC execution timed out and process group was killed.",
             }
 
         passed = proc.returncode == 0

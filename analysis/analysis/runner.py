@@ -2,7 +2,6 @@
 import json
 import logging
 import os
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -11,6 +10,11 @@ import httpx
 
 from analysis.normalizer import FindingsNormalizer
 from analysis.report_generator import generate_report
+from analysis.sandbox import (
+    build_scrubbed_env,
+    run_isolated_subprocess,
+    validate_solidity_input,
+)
 from analysis.schema_validator import validate_report
 from analysis.triage import triage_findings
 
@@ -51,7 +55,7 @@ def _run_slither_docker(
     source_code: str,
     timeout_seconds: int = 180,
 ) -> dict[str, Any]:
-    """Execute Slither inside an isolated Docker container."""
+    """Execute Slither inside a hardened, network-isolated Docker container."""
     image = os.getenv(
         "AUDITAGENT_ANALYSIS_IMAGE",
         "auditagent-analysis-sandbox:latest",
@@ -60,7 +64,12 @@ def _run_slither_docker(
     with tempfile.TemporaryDirectory(
         prefix="auditagent-contract-"
     ) as temporary_directory:
-        source_dir = Path(temporary_directory)
+        temp_root = Path(temporary_directory)
+        source_dir = temp_root / "contracts"
+        home_dir = temp_root / "home"
+        source_dir.mkdir(parents=True, exist_ok=True)
+        home_dir.mkdir(parents=True, exist_ok=True)
+
         source_file = source_dir / "SubmittedContract.sol"
         source_file.write_text(source_code, encoding="utf-8")
 
@@ -72,9 +81,13 @@ def _run_slither_docker(
             "--rm",
             "--network", "none",
             "--read-only",
-            "--tmpfs", "/tmp:rw,nosuid,size=256m",
+            "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges",
+            "--pids-limit", "128",
+            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m",
             "--cpus", "2",
             "--memory", "2048m",
+            "--user", "1001:1001",
             "--mount",
             f"type=bind,source={mount_path},target=/contracts,readonly",
             "--entrypoint", "slither",
@@ -84,24 +97,19 @@ def _run_slither_docker(
             "--json", "-",
         ]
 
+        scrubbed_env = build_scrubbed_env(home_dir, mode="slither")
+
         try:
-            result = subprocess.run(
+            result = run_isolated_subprocess(
                 command,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout_seconds,
-                check=False,
+                cwd=source_dir,
+                env=scrubbed_env,
+                timeout_seconds=timeout_seconds,
             )
         except FileNotFoundError as exc:
             raise RuntimeError(
                 "Docker executable was not found. "
                 "Check whether Docker Desktop is installed and running."
-            ) from exc
-        except subprocess.TimeoutExpired as exc:
-            raise TimeoutError(
-                f"Slither analysis exceeded {timeout_seconds} seconds."
             ) from exc
 
         return _parse_slither_subprocess_result(
@@ -115,11 +123,16 @@ def _run_slither_local(
     source_code: str,
     timeout_seconds: int = 180,
 ) -> dict[str, Any]:
-    """Execute Slither directly as a local subprocess (for hosted containers without Docker-in-Docker)."""
+    """Execute Slither directly in an isolated temp workspace with scrubbed env."""
     with tempfile.TemporaryDirectory(
         prefix="auditagent-contract-"
     ) as temporary_directory:
-        source_dir = Path(temporary_directory)
+        temp_root = Path(temporary_directory)
+        source_dir = temp_root / "contracts"
+        home_dir = temp_root / "home"
+        source_dir.mkdir(parents=True, exist_ok=True)
+        home_dir.mkdir(parents=True, exist_ok=True)
+
         source_file = source_dir / "SubmittedContract.sol"
         source_file.write_text(source_code, encoding="utf-8")
 
@@ -130,24 +143,18 @@ def _run_slither_local(
             "--json", "-",
         ]
 
+        scrubbed_env = build_scrubbed_env(home_dir, mode="slither")
+
         try:
-            result = subprocess.run(
+            result = run_isolated_subprocess(
                 command,
-                cwd=str(source_dir),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout_seconds,
-                check=False,
+                cwd=source_dir,
+                env=scrubbed_env,
+                timeout_seconds=timeout_seconds,
             )
         except FileNotFoundError as exc:
             raise RuntimeError(
                 "Slither executable was not found for ANALYSIS_BACKEND=local."
-            ) from exc
-        except subprocess.TimeoutExpired as exc:
-            raise TimeoutError(
-                f"Slither analysis exceeded {timeout_seconds} seconds."
             ) from exc
 
         return _parse_slither_subprocess_result(
@@ -161,9 +168,8 @@ def run_slither_json(
     source_code: str,
     timeout_seconds: int = 180,
 ) -> dict[str, Any]:
-    """Execute Slither via the configured backend (ANALYSIS_BACKEND=docker|local)."""
-    if not source_code or not source_code.strip():
-        raise ValueError("Solidity source code cannot be empty.")
+    """Validate untrusted Solidity source and run Slither via docker or local backend."""
+    validate_solidity_input(source_code)
 
     backend = os.getenv("ANALYSIS_BACKEND", "docker").strip().lower() or "docker"
     if backend == "docker":

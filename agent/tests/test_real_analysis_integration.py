@@ -121,31 +121,41 @@ def _real_scanner_backend() -> tuple[Optional[str], str]:
 
 
 def test_real_docker_command_enforces_network_none_and_limits(monkeypatch):
-    """Ensure analysis.runner.run_slither_json invokes Docker with --network none and resource limits."""
+    """Ensure analysis.runner.run_slither_json invokes Docker with full hardening flags and scrubbed env."""
     import analysis.runner as runner_mod
+    from analysis.sandbox import SubprocessResult
 
+    monkeypatch.setenv("ANALYSIS_BACKEND", "docker")
+    monkeypatch.setenv("AGENT_SESSION_KEY", "0x" + "9" * 64)
     captured_cmds = []
+    captured_envs = []
 
-    class FakeProc:
-        returncode = 0
-        stdout = json.dumps({"success": True, "error": None, "results": {"detectors": []}})
-        stderr = ""
-
-    def fake_run(cmd, **kwargs):
+    def fake_run(cmd, cwd, env, timeout_seconds=180, **kwargs):
         captured_cmds.append(cmd)
-        return FakeProc()
+        captured_envs.append(env)
+        return SubprocessResult(
+            returncode=0,
+            stdout=json.dumps({"success": True, "error": None, "results": {"detectors": []}}),
+            stderr="",
+        )
 
-    monkeypatch.setattr(runner_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(runner_mod, "run_isolated_subprocess", fake_run)
     runner_mod.run_slither_json(SAFE_VAULT_SOURCE)
 
     assert len(captured_cmds) == 1
     cmd = captured_cmds[0]
+    joined = " ".join(cmd)
     assert cmd[0] == "docker"
     assert "--network" in cmd and cmd[cmd.index("--network") + 1] == "none"
     assert "--read-only" in cmd
+    assert "--cap-drop ALL" in joined
+    assert "--security-opt no-new-privileges" in joined
+    assert "--pids-limit" in cmd
     assert "--cpus" in cmd
     assert "--memory" in cmd
     assert any("readonly" in part for part in cmd)
+    assert "docker.sock" not in joined
+    assert "AGENT_SESSION_KEY" not in captured_envs[0]
 
 
 def test_docker_unavailable_fails_job_safely_and_records_trace(monkeypatch):

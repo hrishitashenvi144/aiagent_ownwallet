@@ -1,37 +1,30 @@
-
 # Containerized Static Analysis Sandbox for AuditAgent
 
-FROM python:3.11-slim
+FROM python:3.11.11-slim
 
 LABEL maintainer="AuditAgent Team <team@auditagent.local>"
-LABEL description="Hardened execution sandbox for Slither, Aderyn, and Solidity compilers"
+LABEL description="Hardened execution sandbox for Slither and Solidity compilers"
 
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONUNBUFFERED=1
-ENV SOLC_VERSION=0.8.20
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    SOLC_VERSION=0.8.20
 
-# Install minimal operating system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    git \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/*
+    curl=7.88.1-10+deb12u12 \
+    && rm -rf /var/lib/apt/lists/* || (apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*)
 
-# Install Python analysis tools
+# Pinned Python analysis tools
 RUN pip install --no-cache-dir \
     slither-analyzer==0.10.2 \
-    solc-select \
-    pydantic
+    solc-select==1.0.4 \
+    pydantic==2.10.6
 
-# Create the unprivileged sandbox user
-RUN useradd -m -u 1001 sandboxuser
+# Unprivileged sandbox user (UID/GID 1001)
+RUN groupadd -g 1001 sandboxuser \
+    && useradd -m -u 1001 -g 1001 -s /usr/sbin/nologin sandboxuser
 
-# IMPORTANT:
-# Configure solc-select to use the sandbox user's home directory.
 ENV HOME=/home/sandboxuser
 
-# Install Solidity compiler in the correct home directory.
-# Change ownership so the sandbox user can access the files.
 RUN mkdir -p "${HOME}/.solc-select" \
     && solc-select install ${SOLC_VERSION} \
     && solc-select use ${SOLC_VERSION} \
@@ -43,8 +36,6 @@ COPY . /home/sandboxuser/app
 
 RUN chown -R sandboxuser:sandboxuser /home/sandboxuser/app
 
-# Run all analysis as a non-root user
-USER sandboxuser
+USER 1001:1001
 
-# Start the analysis runner
 ENTRYPOINT ["slither"]

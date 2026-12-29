@@ -4,15 +4,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-FOUNDRY_CONFIG = """[profile.default]
-src = "src"
-test = "test"
-out = "out"
-libs = []
-solc_version = "0.8.20"
-auto_detect_solc = false
-optimizer = false
-"""
+from analysis.sandbox import HARDENED_FOUNDRY_TOML, validate_solidity_input
+
+FOUNDRY_CONFIG = HARDENED_FOUNDRY_TOML
 
 REENTRANCY_TEST = r"""// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
@@ -115,6 +109,8 @@ def synthesize_poc(
     """
     if not isinstance(finding, dict):
         raise TypeError("finding must be a dictionary")
+
+    validate_solidity_input(source_code)
 
     severity = str(finding.get("severity", "")).strip()
     if severity not in {"Critical", "High"}:

@@ -98,20 +98,20 @@ def test_local_analysis_backend_invokes_slither_directly(monkeypatch):
     import json
     import pytest
     from analysis import runner
+    from analysis.sandbox import SubprocessResult
 
     monkeypatch.setenv("ANALYSIS_BACKEND", "local")
     seen_commands = []
 
-    class FakeProc:
-        returncode = 0
-        stdout = json.dumps({"success": True, "error": None, "results": {"detectors": []}})
-        stderr = ""
-
-    def fake_run(cmd, **kwargs):
+    def fake_run(cmd, cwd, env, timeout_seconds=180, **kwargs):
         seen_commands.append(cmd)
-        return FakeProc()
+        return SubprocessResult(
+            returncode=0,
+            stdout=json.dumps({"success": True, "error": None, "results": {"detectors": []}}),
+            stderr="",
+        )
 
-    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    monkeypatch.setattr(runner, "run_isolated_subprocess", fake_run)
     report = runner.run_analysis(
         "pragma solidity ^0.8.20; contract LocalCheck {}",
         scan_depth="quick",
