@@ -53,7 +53,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH="/app/agent:/app/analysis" \
     PORT=8000 \
     ANALYSIS_BACKEND=local \
-    SOLC_VERSION=0.8.20
+    SOLC_VERSION=0.8.20 \
+    DATABASE_PATH=/app/data/auditagent.db
 
 RUN groupadd --gid 10001 appuser \
     && useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash appuser
@@ -69,8 +70,8 @@ COPY --chown=appuser:appuser analysis/ analysis/
 COPY --chown=appuser:appuser agent/ agent/
 COPY --chown=appuser:appuser shared/ shared/
 
-# Writable data directory for SQLite persistence
-RUN mkdir -p /app/data && chown -R appuser:appuser /app/data
+# Writable data directory (and /app workdir for relative DATABASE_PATH=auditagent.db)
+RUN mkdir -p /app/data && chown -R appuser:appuser /app/data && chown appuser:appuser /app
 
 USER appuser
 
