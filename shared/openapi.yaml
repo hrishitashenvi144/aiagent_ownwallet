@@ -31,7 +31,9 @@ paths:
                     nullable: true
                   llm_mode:
                     type: string
-                    enum: [live, fake]
+                    enum: [groq, fake]
+                  groq_key_present:
+                    type: boolean
                   is_paused:
                     type: boolean
 

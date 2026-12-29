@@ -9,6 +9,11 @@ import os
 os.environ["ENV"] = "test"
 
 import httpx
+from fastapi.testclient import TestClient
+
+from agent import config
+from agent.config import get_agent_env_path, load_agent_env, load_settings
+from agent.main import app
 
 from agent.llm_client import (
     DEFAULT_GROQ_CHEAP_MODEL,
@@ -134,3 +139,74 @@ def test_groq_failure_falls_back_safely_without_leaking_keys(monkeypatch, caplog
     combined_traces = json.dumps(result.traces)
     assert fake_secret not in combined_traces
     assert fake_secret not in caplog.text
+
+
+def test_env_loader_and_auditagent_provider_alias_independent_of_cwd(tmp_path, monkeypatch):
+    # Canonical agent/.env path points inside agent/ regardless of cwd
+    other_dir = tmp_path / "elsewhere"
+    other_dir.mkdir()
+    monkeypatch.chdir(other_dir)
+    expected_env = get_agent_env_path()
+    assert expected_env.name == ".env"
+    assert expected_env.parent.name == "agent"
+
+    fake_env_file = tmp_path / "custom_agent.env"
+    fake_secret = "gsk_loaded_from_custom_dotenv_987654"
+    fake_env_file.write_text(
+        f'AUDITAGENT_LLM_PROVIDER="groq"\n'
+        f"GROQ_API_KEY={fake_secret}\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("AUDITAGENT_LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+    loaded = load_agent_env(env_path=fake_env_file)
+    assert loaded == fake_env_file
+
+    # Also verify default env_path=None resolution via get_agent_env_path()
+    monkeypatch.delenv("AUDITAGENT_LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setattr(config, "get_agent_env_path", lambda: fake_env_file)
+    assert load_agent_env(force=True) == fake_env_file
+
+    cfg = load_settings(deployments_path=tmp_path / "missing.json")
+    assert cfg.llm_provider == "groq"
+    assert has_live_llm_key() is True
+    assert isinstance(create_llm_client(), GroqLLMClient)
+
+
+def test_health_reports_groq_llm_mode_and_key_presence_without_secret(monkeypatch):
+    client = TestClient(app)
+    secret_val = "gsk_health_probe_secret_value_abc"
+
+    # 1. Both GROQ_API_KEY and provider set (via AUDITAGENT_LLM_PROVIDER) -> llm_mode "groq"
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.setenv("AUDITAGENT_LLM_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", secret_val)
+
+    resp_groq = client.get("/health")
+    assert resp_groq.status_code == 200
+    body_groq = resp_groq.json()
+    assert body_groq["llm_mode"] == "groq"
+    assert body_groq["groq_key_present"] is True
+    assert secret_val not in resp_groq.text
+
+    # 2. Placeholder or missing key -> llm_mode "fake" and groq_key_present False
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "your_groq_api_key_here")
+    resp_fake = client.get("/health")
+    assert resp_fake.status_code == 200
+    body_fake = resp_fake.json()
+    assert body_fake["llm_mode"] == "fake"
+    assert body_fake["groq_key_present"] is False
+
+    # 3. Explicitly forced fake provider -> llm_mode "fake" even if key env exists
+    monkeypatch.setenv("LLM_PROVIDER", "fake")
+    monkeypatch.setenv("GROQ_API_KEY", secret_val)
+    resp_forced = client.get("/health")
+    assert resp_forced.status_code == 200
+    assert resp_forced.json()["llm_mode"] == "fake"
+    assert resp_forced.json()["groq_key_present"] is True
+    assert secret_val not in resp_forced.text

@@ -16,6 +16,7 @@ from agent.models import (
 )
 from agent.config import (
     AgentSettings,
+    get_llm_provider,
     get_owner_key,
     get_session_key,
     load_settings,
@@ -29,7 +30,7 @@ from agent.payment_verifier import (
 )
 from agent.loop import AgentLoop, AgentLoopConfig
 from agent.tools import create_default_registry
-from agent.llm_client import FakeLLMClient, ModelRouter, ModelRoutingConfig, has_live_llm_key
+from agent.llm_client import FakeLLMClient, ModelRouter, ModelRoutingConfig, has_groq_api_key, has_live_llm_key
 from agent.economics import DepthPlanner, PricingEngine
 from agent.reporting import build_report
 from agent.security import (
@@ -233,12 +234,17 @@ def health_check():
         except Exception:
             block_number = None
 
+    groq_key_present = has_groq_api_key()
+    provider = get_llm_provider()
+    llm_mode = "groq" if (groq_key_present and provider in ("", "groq")) else "fake"
+
     return {
         "status": "ok",
         "rpc_reachable": rpc_reachable,
         "chain_id": getattr(web3_client, "chain_id", settings.chain_id),
         "block_number": block_number,
-        "llm_mode": "live" if has_live_llm_key() else "fake",
+        "llm_mode": llm_mode,
+        "groq_key_present": groq_key_present,
         "is_paused": bool(AGENT_STATE["is_paused"]),
     }
 

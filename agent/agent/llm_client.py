@@ -340,9 +340,22 @@ def _has_real_key(env_name: str) -> bool:
     return True
 
 
+def has_groq_api_key() -> bool:
+    """Return True if a non-placeholder GROQ_API_KEY is configured."""
+    return _has_real_key("GROQ_API_KEY")
+
+
+def _configured_provider_env() -> str:
+    return (
+        os.getenv("LLM_PROVIDER")
+        or os.getenv("AUDITAGENT_LLM_PROVIDER")
+        or ""
+    ).strip().lower()
+
+
 def has_live_llm_key() -> bool:
     """Return True if a configured or auto-detected LLM API key is available."""
-    provider = os.getenv("LLM_PROVIDER", "").strip().lower()
+    provider = _configured_provider_env()
     if provider == "groq":
         return _has_real_key("GROQ_API_KEY")
     if provider == "anthropic":
@@ -359,7 +372,7 @@ def has_live_llm_key() -> bool:
 
 
 def _resolve_provider(provider: Optional[str] = None) -> str:
-    explicit = (provider or os.getenv("LLM_PROVIDER", "")).strip().lower()
+    explicit = (provider or _configured_provider_env()).strip().lower()
     if explicit:
         return explicit
     if _has_real_key("GROQ_API_KEY"):

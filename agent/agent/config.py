@@ -160,6 +160,73 @@ def get_db_path() -> str:
     return (os.getenv("DATABASE_PATH") or os.getenv("DB_PATH") or DEFAULT_DB_PATH).strip() or DEFAULT_DB_PATH
 
 
+def get_agent_env_path() -> Path:
+    """Return canonical path to agent/.env independent of process working directory."""
+    return Path(__file__).resolve().parent.parent / ".env"
+
+
+def _strip_inline_comment(val: str) -> str:
+    """Strip trailing # comments from unquoted .env values."""
+    for idx, ch in enumerate(val):
+        if ch == "#" and (idx == 0 or val[idx - 1].isspace()):
+            return val[:idx].strip()
+    return val.strip()
+
+
+def load_agent_env(env_path: Optional[Path] = None, force: bool = False) -> Optional[Path]:
+    """
+    Load key=value pairs from agent/.env into os.environ via setdefault (so shell/host
+    environment variables always take precedence). Safe to call from any working directory.
+    Skips auto-loading workspace agent/.env during pytest or ENV=test unless an explicit
+    env_path or force=True is provided.
+    """
+    if env_path is None:
+        is_test = os.getenv("ENV", "").strip().lower() == "test" or "PYTEST_CURRENT_TEST" in os.environ
+        if is_test and not force:
+            return None
+        target = get_agent_env_path()
+    else:
+        target = env_path
+
+    if not target.is_file():
+        return None
+
+    try:
+        content = target.read_text(encoding="utf-8-sig")
+    except OSError:
+        return None
+
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].strip()
+        if "=" not in line:
+            continue
+        key, raw_val = line.split("=", 1)
+        key = key.strip()
+        if not key:
+            continue
+        val = raw_val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        else:
+            val = _strip_inline_comment(val)
+        os.environ.setdefault(key, val)
+
+    return target
+
+
+def get_llm_provider() -> str:
+    """Read normalized LLM provider from LLM_PROVIDER or AUDITAGENT_LLM_PROVIDER."""
+    return (
+        os.getenv("LLM_PROVIDER")
+        or os.getenv("AUDITAGENT_LLM_PROVIDER")
+        or ""
+    ).strip().lower()
+
+
 def _parse_int_env(name: str, default: int) -> int:
     raw = os.getenv(name, "").strip()
     if not raw:
@@ -198,10 +265,11 @@ class AgentSettings:
 
 def load_settings(deployments_path: Optional[Path] = None) -> AgentSettings:
     """
-    Load AgentSettings from environment variables.
+    Load AgentSettings from environment variables (after loading agent/.env if present).
     When ENV != "test" (or when deployments_path is explicitly provided), falls back to
     shared/deployments/base-sepolia.json for contract addresses and Base Sepolia RPC defaults.
     """
+    load_agent_env()
     env = os.getenv("ENV", "production").strip().lower() or "production"
     should_load_manifest = deployments_path is not None or env != "test"
     deployed = load_deployment_addresses(deployments_path=deployments_path) if should_load_manifest else {}
@@ -237,5 +305,5 @@ def load_settings(deployments_path: Optional[Path] = None) -> AgentSettings:
         owner_private_key=get_owner_key(),
         db_path=get_db_path(),
         allowed_origins=parse_allowed_origins(os.getenv("ALLOWED_ORIGINS")),
-        llm_provider=os.getenv("LLM_PROVIDER", "").strip().lower(),
+        llm_provider=get_llm_provider(),
     )
