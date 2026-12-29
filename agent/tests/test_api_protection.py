@@ -38,6 +38,7 @@ def test_agent_dockerfile_and_dockerignore_production_hardening():
     assert "solc-select==" in dockerfile
     assert "0.8.20" in dockerfile
     assert "ANALYSIS_BACKEND=local" in dockerfile
+    assert 'PYTHONPATH="/app/agent:/app/analysis"' in dockerfile
     assert "USER appuser" in dockerfile
     assert "HEALTHCHECK" in dockerfile
     assert "/health" in dockerfile

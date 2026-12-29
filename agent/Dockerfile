@@ -44,6 +44,7 @@ FROM python:3.11-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:/usr/local/bin:$PATH" \
+    PYTHONPATH="/app/agent:/app/analysis" \
     PORT=8000 \
     ANALYSIS_BACKEND=local \
     SOLC_VERSION=0.8.20
