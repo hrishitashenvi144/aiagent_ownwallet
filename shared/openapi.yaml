@@ -8,6 +8,33 @@ servers:
     description: Local development agent service
 
 paths:
+  /health:
+    get:
+      summary: Service health & chain RPC reachability
+      operationId: healthCheck
+      responses:
+        '200':
+          description: Service status without secret values
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  rpc_reachable:
+                    type: boolean
+                  chain_id:
+                    type: integer
+                  block_number:
+                    type: integer
+                    nullable: true
+                  llm_mode:
+                    type: string
+                    enum: [live, fake]
+                  is_paused:
+                    type: boolean
+
   /quote:
     post:
       summary: Request dynamic quote for audit

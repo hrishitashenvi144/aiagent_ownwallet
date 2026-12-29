@@ -43,9 +43,9 @@
 ## 4. Week-by-Week Task Checklist (10 Weeks)
 
 ### Week 1: FastAPI Scaffold, SQLite Models & Memory Tables
-- [ ] Initialize FastAPI project with SQLAlchemy models in `agent/agent/models.py`:
-  - `Job`, `Quote`, `TransactionRecord`
-  - Agent Memory tables: `job_outcomes`, `tool_precision_matrix`, `tier_cost_history`
+- [x] Initialize FastAPI project with SQLite persistence in `agent/agent/database.py` and Pydantic models in `agent/agent/models.py`:
+  - `jobs`, `claimed_tx_hashes`
+  - Agent Memory tables: `job_outcomes`, `tool_results`
   - Trace table: `step_traces` *(Est: 5h)*
   - *Done When*: SQLite DB initializes all operational and memory tables on startup.
 - [ ] Implement `agent/agent/mock_server.py` returning static responses according to `shared/openapi.yaml` (including `/traces`) for Person 4. *(Est: 3h)*
@@ -63,35 +63,36 @@
 - [x] Prevent replay attacks by asserting transaction hashes are strictly unique in SQLite. *(Est: 4h)*
   - *Done When*: Reused transaction hash returns HTTP 409 Conflict.
 
-### Week 4: LangGraph Agent Loop State Machine (Milestone 1)
-- [ ] Implement the cognitive state machine (`PLAN` -> `ACT` -> `OBSERVE` -> `REPLAN`) using LangGraph or deterministic state graph. *(Est: 8h)*
+### Week 4: Agent Loop State Machine (Milestone 1)
+- [x] Implement the cognitive state machine (`PLAN` -> `ACT` -> `OBSERVE` -> `VERIFY` -> `REPLAN`) in `agent/agent/loop.py`. *(Est: 8h)*
   - *Done When*: State machine iterates across states, records transitions, and halts at `COMPLETE`.
-- [ ] Implement hard per-job safety limits:
+- [x] Implement hard per-job safety limits:
   - Step counter ceiling: $\le 10$ steps.
   - Token ceiling: $\le 100,000$ tokens.
-  - Budget ceiling: $\le 70\%$ of payment received. *(Est: 4h)*
+  - Budget ceiling: $\le 70\%$ of payment received.
+  - Wall-clock ceiling: `JOB_WALL_CLOCK_SECONDS`. *(Est: 4h)*
   - *Done When*: Exceeding any limit immediately transitions to `TERMINATE_LIMIT_EXCEEDED`.
 
 ### Week 5: Tool Registry Dispatcher & Structured Output Retry Loop
-- [ ] Implement the `ToolDispatcher` verifying registered tool schemas and timeouts prior to execution. *(Est: 6h)*
+- [x] Implement `ToolRegistry` in `agent/agent/tools.py` verifying registered tool schemas and timeouts prior to execution. *(Est: 6h)*
   - *Done When*: Unregistered tools or invalid parameters are rejected before execution.
-- [ ] Implement structured output validator with a 3-attempt repair loop feeding validation errors back to the model. *(Est: 5h)*
+- [x] Implement structured output validator with a 3-attempt repair loop feeding validation errors back to the model (`generate_structured` in `agent/agent/llm_client.py`). *(Est: 5h)*
   - *Done When*: Schema non-compliance triggers automatic repair; fallback parses partial output safely.
 
 ### Week 6: End-to-End Paid Agentic Pipeline (Milestone 2)
-- [ ] Connect agent loop to Person 2's containerized static tools and `exploit_poc_runner`. *(Est: 6h)*
+- [x] Connect agent loop to Person 2's static analysis runner (`ANALYSIS_BACKEND=docker|local`) and `exploit_poc_runner`. *(Est: 6h)*
   - *Done When*: High/Critical findings trigger `VERIFY` state and invoke exploit synthesis.
-- [ ] Implement dynamic Model Router: Route cheap model (Claude 3.5 Haiku) for triage/formatting and strong model (Claude 3.5 Sonnet) for exploit synthesis. *(Est: 4h)*
+- [x] Implement dynamic Model Router (`ModelRouter` in `agent/agent/llm_client.py`): Route cheap model (`llama-3.1-8b-instant` / configurable) for triage/formatting and strong model (`llama-3.3-70b-versatile` / configurable) for exploit synthesis. *(Est: 4h)*
   - *Done When*: Traces reflect model routing by task complexity.
 
 ### Week 7: Persistent Memory Updates & Multi-Agent Escrow
-- [ ] Update `tool_precision_matrix` and `job_outcomes` at the end of every completed job to refine historical accuracy per archetype. *(Est: 5h)*
+- [x] Update `tool_results` and `job_outcomes` at the end of every completed job to refine historical accuracy per archetype (`DepthPlanner` & `PricingEngine`). *(Est: 5h)*
   - *Done When*: Memory tables reflect verified vs. unverified findings and realized profit.
 - [x] Wire multi-agent escrow subcontracting tool (`subagent_escrow_hire`) using session keys on `Escrow.sol` for `deep` tier jobs. *(Est: 5h)*
   - *Done When*: Bounty is deposited on Base Sepolia and released upon consensus delivery.
 
 ### Week 8: Observability Traces & Human-in-the-Loop Approvals
-- [ ] Implement `StepTrace` logger recording every step (tool call, latency, cost, rationale) and expose via `GET /jobs/{id}/traces`. *(Est: 5h)*
+- [x] Implement `StepTrace` logger recording every step (tool call, latency, cost, rationale) and expose via `GET /jobs/{id}/trace` and `/jobs/{id}/traces`. *(Est: 5h)*
   - *Done When*: API returns ordered execution traces matching `shared/openapi.yaml`.
 - [ ] Implement `POST /jobs/{id}/approve-action` to pause execution for high-risk actions (e.g. escrow bounty > $10) and await human signature. *(Est: 5h)*
   - *Done When*: Agent pauses at approval gate and resumes only after approved request.

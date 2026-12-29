@@ -13,26 +13,25 @@ Deploy the FastAPI Agent service on **Render** (Docker) and the Next.js Dashboar
 3. Configure the service settings:
    - **Language / Runtime:** `Docker`
    - **Branch:** your active branch (or `main` once merged)
-   - **Root Directory:** `agent`
-   - **Dockerfile Path:** `Dockerfile` (relative to Root Directory `agent/`)
+   - **Root Directory:** `.` *(repository root, so the multi-stage build can copy `agent/`, `analysis/`, and `shared/`)*
+   - **Dockerfile Path:** `agent/Dockerfile`
    - **Health Check Path:** `/health`
 4. Add Environment Variables (use [agent/.env.example](agent/.env.example) as reference):
    - `ENV=production` *(fail-closed RPC verification; never set `ENV=test` in public deployments)*
    - `RPC_URL=https://sepolia.base.org` *(or your Base Sepolia RPC endpoint)*
    - `CHAIN_ID=84532`
-   - `AGENT_WALLET_ADDRESS=<your deployed Base Sepolia AgentWallet address>`
-   - `USDC_TOKEN_ADDRESS=0x036CbD53842c5426634e7929541eC2318f3dCF7e`
-   - `ESCROW_CONTRACT_ADDRESS=<your deployed Base Sepolia Escrow address>`
-   - `REPUTATION_REGISTRY_ADDRESS=<your deployed Base Sepolia ReputationRegistry address>`
-   - `SESSION_KEY=<testnet session private key>` *(optional if running without on-chain escrow tx)*
-   - `OWNER_PRIVATE_KEY=<testnet owner private key>` *(optional; needed only for on-chain pause)*
-   - `LLM_PROVIDER=anthropic` *(optional; if no `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is set, the agent automatically falls back to `FakeLLMClient`)*
-   - `ANTHROPIC_API_KEY=<optional>` / `OPENAI_API_KEY=<optional>`
-   - `DB_PATH=/tmp/auditagent.db` *(or mount a Render Persistent Disk at `/var/data` and set `DB_PATH=/var/data/auditagent.db`)*
+   - `ANALYSIS_BACKEND=local` *(set by default in `agent/Dockerfile` because Render cannot run Docker-in-Docker)*
+   - `LLM_PROVIDER=groq` *(or omit key to fall back cleanly to `FakeLLMClient`)*
+   - `GROQ_API_KEY=<optional groq api key>`
+   - `CHEAP_LLM_MODEL=llama-3.1-8b-instant`
+   - `STRONG_LLM_MODEL=llama-3.3-70b-versatile`
+   - `AGENT_SESSION_KEY=<optional testnet session private key>` *(never put the human OWNER private key on the server; owner pause runs in the browser via MetaMask)*
+   - `DATABASE_PATH=/tmp/auditagent.db` *(or mount a Render Persistent Disk at `/var/data` and set `DATABASE_PATH=/var/data/auditagent.db`)*
    - `ALLOWED_ORIGINS=http://localhost:3000` *(temporarily; update with your Vercel URL right after Step 2)*
+   - Optional contract overrides: `AGENT_WALLET_ADDRESS`, `USDC_TOKEN_ADDRESS`, `ESCROW_CONTRACT_ADDRESS`, `REPUTATION_REGISTRY_ADDRESS` *(loaded automatically from `shared/deployments/base-sepolia.json` when omitted)*.
 5. Deploy and copy your Render URL (for example `https://auditagent-api.onrender.com`).
 
-> **Note on SQLite persistence:** On Render's free tier, local disk is ephemeral across restarts/redeploys. Attach a persistent disk and point `DB_PATH` to it if you want job history and claimed `tx_hash` replay protection to survive redeploys.
+> **Free-tier caveats:** Free Render instances spin down when idle (30–60s cold starts), reset ephemeral `/tmp/auditagent.db` on redeploy (wiping history & claimed `tx_hash` records unless a Persistent Disk is attached), and have limited RAM (~512 MB) for Slither on large contracts.
 
 ---
 
@@ -42,10 +41,11 @@ Deploy the FastAPI Agent service on **Render** (Docker) and the Next.js Dashboar
 2. Configure the project settings:
    - **Framework Preset:** `Next.js`
    - **Root Directory:** `dashboard`
+   - Note: `dashboard/scripts/sync-deployments.js` bundles `dashboard/lib/base-sepolia.json` so Vercel builds work self-contained without accessing `../shared`.
 3. Add Environment Variables (use [dashboard/.env.example](dashboard/.env.example) as reference):
    - `NEXT_PUBLIC_API_URL=https://auditagent-api.onrender.com` *(your Render URL from Step 1, no trailing slash)*
    - `NEXT_PUBLIC_CHAIN_ID=84532`
-   - `NEXT_PUBLIC_USDC_ADDRESS=0x036CbD53842c5426634e7929541eC2318f3dCF7e`
+   - `NEXT_PUBLIC_USDC_ADDRESS=0x03b714eC1D140AfaED2aE0b013277291df9B2Ce2`
    - `NEXT_PUBLIC_USE_MOCK=false`
 4. Click **Deploy** and copy your Vercel URL (for example `https://auditagent-dashboard.vercel.app`).
 

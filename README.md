@@ -116,6 +116,48 @@ Access services locally:
 
 ---
 
+## Deploying (Render + Vercel)
+
+> **Testnet only:** Base Sepolia (Chain ID `84532`). Never deploy with mainnet RPCs or real private keys.
+
+### 1. Deploy the Agent API on Render (Docker)
+Because the agent container bundles both `agent/` and `analysis/` (plus `shared/`), configure Render to build from the **repository root**:
+
+1. Create a **New Web Service** connected to your repository with **Runtime: Docker**.
+2. Set **Root Directory** to `.` (repository root) and **Dockerfile Path** to `agent/Dockerfile`.
+3. Set **Health Check Path** to `/health`.
+4. Set environment variables (see `agent/.env.example`, placeholders only):
+   - `ENV=production`
+   - `RPC_URL=https://sepolia.base.org`
+   - `CHAIN_ID=84532`
+   - `ANALYSIS_BACKEND=local` *(set by default in `agent/Dockerfile`)*
+   - `LLM_PROVIDER=groq`
+   - `GROQ_API_KEY=<your-groq-api-key>` *(optional; falls back cleanly to `FakeLLMClient` if omitted)*
+   - `CHEAP_LLM_MODEL=llama-3.1-8b-instant`
+   - `STRONG_LLM_MODEL=llama-3.3-70b-versatile`
+   - `AGENT_SESSION_KEY=<testnet-session-private-key>` *(optional; only needed for agent-signed escrow txs)*
+   - `DATABASE_PATH=/tmp/auditagent.db` *(or `/var/data/auditagent.db` if using a Render Persistent Disk)*
+   - `ALLOWED_ORIGINS=https://your-dashboard.vercel.app`
+   - Optional overrides: `AGENT_WALLET_ADDRESS`, `USDC_TOKEN_ADDRESS`, `ESCROW_CONTRACT_ADDRESS`, `REPUTATION_REGISTRY_ADDRESS` (auto-loaded from `shared/deployments/base-sepolia.json` if blank).
+
+### 2. Deploy the Dashboard on Vercel
+The `dashboard/` directory is self-contained (via `dashboard/scripts/sync-deployments.js` generating `dashboard/lib/base-sepolia.json`).
+
+1. Import the repository in Vercel and set **Root Directory** to `dashboard`.
+2. Framework preset: **Next.js**.
+3. Set environment variables (see `dashboard/.env.example`):
+   - `NEXT_PUBLIC_API_URL=https://your-agent-service.onrender.com` *(no trailing slash)*
+   - Optional overrides: `NEXT_PUBLIC_CHAIN_ID=84532`, `NEXT_PUBLIC_RPC_URL=https://sepolia.base.org`, `NEXT_PUBLIC_USE_MOCK=false`.
+4. Deploy, then add your Vercel origin to `ALLOWED_ORIGINS` on Render.
+
+### Free-Tier Caveats
+- **Cold starts:** Free Render web services spin down when idle; the first `/health`, `/quote`, or `/jobs` call after inactivity can take 30–60 seconds.
+- **SQLite resets on redeploy:** Without a mounted persistent disk, `/tmp/auditagent.db` is wiped on redeploy/restart, resetting job history, economic memory, and claimed `tx_hash` replay records.
+- **Memory limits for Slither:** Free Render instances (~512 MB RAM) can hit memory limits when Slither analyzes very large Solidity files.
+- **No Docker sandbox on hosted Render:** Render does not permit nested Docker-in-Docker containers, so hosted scans run with `ANALYSIS_BACKEND=local` inside a scrubbed subprocess rather than an outer container.
+
+---
+
 ## Repository Structure
 
 ```
@@ -143,10 +185,12 @@ auditagent/
 
 | Component | Status | Notes |
 |---|---|---|
-| Slither static analysis (`analysis/runner.py`) | **REAL** | Executes `slither` inside isolated Docker (`--network none`, `--read-only`, `--cpus 2`, `--memory 2048m`); wired into `agent/agent/tools.py` when `ENV != "test"`. |
+| Slither static analysis (`analysis/runner.py`) | **REAL** | Executes `slither` via `ANALYSIS_BACKEND=docker` (hardened `--network none`, `--read-only`, `--cap-drop ALL`, `--cpus 2`, `--memory 2048m`) or `ANALYSIS_BACKEND=local` (scrubbed subprocess + OS limits), wired into `agent/agent/tools.py` when `ENV != "test"`. |
+| Groq LLM provider & model routing (`agent/llm_client.py`) | **REAL** | Calls Groq's OpenAI-compatible API (`LLM_PROVIDER=groq`) using cheap (`llama-3.1-8b-instant`) for triage/planning and strong (`llama-3.3-70b-versatile`) for exploit tasks, with schema validation retries, secret redaction, and `FakeLLMClient` fallback when keys are absent. |
+| API protections & economic memory (`agent/main.py`, `economics.py`, `security.py`) | **REAL** | x402 payment checks, SQLite replay protection, DepthPlanner + PricingEngine backed by SQLite history, step/token/budget/wall-clock limits, per-IP rate limits, 256 KB body limit, and 1–2 worker concurrency queue. |
 | Findings normalizer & schema validation | **REAL** | Normalizes Slither JSON to `shared/schemas/finding.json` and validates reports against `shared/schemas/report.json`. |
-| Base Sepolia contracts & AgentWallet rails | **REAL** | `AgentWallet`, `Escrow`, `ReputationRegistry`, and `MockUSDC` deployed on Base Sepolia (`84532`) with real MetaMask payment, faucet mint, and browser owner pause. |
-| Foundry PoC test execution (`exploit_poc_runner`) | **REAL (for matching template)** | Runs `forge test` on synthesized PoC projects; sets `verified: true` only when `forge test` passes. |
-| LLM triage & PoC synthesis (`triage.py`, `fuzz_synthesizer.py`) | **TEMPLATE / DETERMINISTIC** | Uses offline deterministic `MockLLMClient` triage rules by default (`FakeLLMClient` when LLM keys omitted) and deterministic PoC template matching (`SimpleReentrancy`). |
-| Peer reviewer agent (`reviewer_agent/app.py`) | **TEMPLATE** | Local rule-based structural review service (`AUDITAGENT_REVIEWER_URL`); falls back cleanly if not running. |
-| Aderyn execution, Mythril, live LLM exploit generation | **PLANNED** | SARIF normalizer exists for historical Aderyn output (`aderyn_normalizer.py`); live LLM exploit synthesis, Aderyn CLI, and Mythril execution are not yet enabled. |
+| Base Sepolia contracts & self-contained dashboard | **REAL** | `AgentWallet`, `Escrow`, `ReputationRegistry`, and `MockUSDC` deployed on Base Sepolia (`84532`); `dashboard/` builds self-contained for Vercel with MetaMask faucet mint, USDC payment, owner pause/unpause, and offline API banner. |
+| Foundry PoC test execution (`exploit_poc_runner`) | **REAL (for matching template)** | Runs isolated offline `forge test` with scrubbed env (`ffi = false`); sets `verified: true` only when `forge test` passes. |
+| Offline triage & PoC templates (`triage.py`, `fuzz_synthesizer.py`) | **TEMPLATE / DETERMINISTIC** | Offline heuristic severity filtering and deterministic PoC synthesis template matching (`SimpleReentrancy`). |
+| Peer reviewer agent (`reviewer_agent/app.py`) | **TEMPLATE** | Local structural review microservice (`AUDITAGENT_REVIEWER_URL`); optional with clean fallback. |
+| Aderyn execution, Mythril, live LLM exploit generation | **PLANNED** | Aderyn SARIF normalizer exists (`aderyn_normalizer.py`); live LLM exploit synthesis, Aderyn CLI execution, and Mythril integration remain planned. |
