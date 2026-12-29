@@ -20,8 +20,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-COPY analysis/ ./analysis/
-COPY agent/ ./agent/
+COPY analysis/pyproject.toml analysis/
+COPY agent/pyproject.toml agent/requirements.txt agent/
+COPY analysis/ analysis/
+COPY agent/ agent/
 
 RUN pip install --upgrade pip \
     && pip install ./analysis ./agent \
@@ -56,9 +58,9 @@ COPY --from=builder /usr/local/bin/solc-0.8.20 /usr/local/bin/solc
 RUN chmod 0755 /usr/local/bin/solc
 
 # Copy only the runtime source and shared schemas/deployments (never secrets)
-COPY --chown=appuser:appuser analysis/ ./analysis/
-COPY --chown=appuser:appuser agent/ ./agent/
-COPY --chown=appuser:appuser shared/ ./shared/
+COPY --chown=appuser:appuser analysis/ analysis/
+COPY --chown=appuser:appuser agent/ agent/
+COPY --chown=appuser:appuser shared/ shared/
 
 # Writable data directory for SQLite persistence
 RUN mkdir -p /app/data && chown -R appuser:appuser /app/data

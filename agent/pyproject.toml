@@ -24,6 +24,10 @@ dev = [
     "ruff>=0.1.0"
 ]
 
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["agent*"]
+
 [tool.pytest.ini_options]
 pythonpath = [".", "../analysis"]
 
