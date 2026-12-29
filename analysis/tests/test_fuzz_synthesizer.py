@@ -1,4 +1,4 @@
-﻿from analysis.fuzz_synthesizer import synthesize_poc
+from analysis.fuzz_synthesizer import synthesize_poc
 
 SAMPLE_SOURCE = """
 // SPDX-License-Identifier: MIT
