@@ -14,6 +14,8 @@ WORKDIR /build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
+    ca-certificates \
+    curl \
     git \
     && rm -rf /var/lib/apt/lists/*
 
@@ -29,21 +31,25 @@ RUN pip install --upgrade pip \
     && pip install ./analysis ./agent \
     && pip install "slither-analyzer==0.10.2" "solc-select==1.0.4"
 
-# Install pinned Solidity 0.8.20 compiler into a neutral shared location
-RUN mkdir -p /opt/solc-home \
-    && HOME=/opt/solc-home solc-select install 0.8.20 \
-    && HOME=/opt/solc-home solc-select use 0.8.20 \
-    && SOLC_BIN="/opt/solc-home/.solc-select/artifacts/solc-0.8.20/solc-0.8.20" \
-    && test -f "$SOLC_BIN" \
-    && cp "$SOLC_BIN" /usr/local/bin/solc-0.8.20 \
-    && chmod 0755 /usr/local/bin/solc-0.8.20
+# Install pinned Solidity 0.8.20 static binary via curl (avoids solc-select urllib HTTP 403),
+# verify official SHA-256 checksum, and register in /opt/venv/.solc-select as well.
+ARG SOLC_0_8_20_SHA256="0479d44fdf9c501c25337fdc540419f1593b884a87b47f023da4f1c700fda782"
+RUN (curl -fsSL --retry 3 "https://binaries.soliditylang.org/linux-amd64/solc-linux-amd64-v0.8.20+commit.a1b79de6" -o /usr/local/bin/solc-0.8.20 \
+        || curl -fsSL --retry 3 "https://github.com/argotorg/solidity/releases/download/v0.8.20/solc-static-linux" -o /usr/local/bin/solc-0.8.20) \
+    && echo "${SOLC_0_8_20_SHA256}  /usr/local/bin/solc-0.8.20" | sha256sum -c - \
+    && chmod 0755 /usr/local/bin/solc-0.8.20 \
+    && /usr/local/bin/solc-0.8.20 --version \
+    && mkdir -p /opt/venv/.solc-select/artifacts/solc-0.8.20 \
+    && cp /usr/local/bin/solc-0.8.20 /opt/venv/.solc-select/artifacts/solc-0.8.20/solc-0.8.20 \
+    && printf "0.8.20" > /opt/venv/.solc-select/global-version
 
 
 FROM python:3.11-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PATH="/opt/venv/bin:/usr/local/bin:$PATH" \
+    PATH="/usr/local/bin:/opt/venv/bin:$PATH" \
+    VIRTUAL_ENV="/opt/venv" \
     PYTHONPATH="/app/agent:/app/analysis" \
     PORT=8000 \
     ANALYSIS_BACKEND=local \
